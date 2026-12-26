@@ -7,7 +7,7 @@ const moneyInput=c=>c===null||c===undefined?'':(c/100).toFixed(2).replace('.',',
 let mode=localStorage.getItem('magazzino-carmela-mode')||'condiviso';
 const key=()=>mode==='prova'?'magazzino-carmela-prova-v1':'magazzino-carmela-condiviso-v1';
 const histKey=()=>key()+'-annulla';
-let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selection={},search='',busy=false,stream=null,autoScanner=null,cameraSession=0,barcodeDetector=null,detectorUnavailable=false,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false,syncAgain=false,localRevision=0,conflictPromptSha='',syncStatusText='',nextSyncAt=0,remoteChangedWhileEditing=false;
+let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selection={},search='',busy=false,stream=null,autoScanner=null,cameraSession=0,barcodeDetector=null,detectorUnavailable=false,installPrompt=window.__magazzinoInstallPrompt||null,lastResult='',syncTimer=null,syncBusy=false,syncAgain=false,localRevision=0,conflictPromptSha='',syncStatusText='',nextSyncAt=0,remoteChangedWhileEditing=false;
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
 // Il codice privato non viaggia mai in un link: Domenico lo incolla una volta su ogni telefono.
 function setSyncStatus(text){
@@ -270,6 +270,7 @@ function renderStock(){
  <div class="account"><span>Valore iniziale</span><strong>${euro(state.valoreIniziale)}</strong></div>
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
+ ${installPrompt&&!window.matchMedia('(display-mode: standalone)').matches?'<section class="card"><h3>App sul telefono</h3><p class="small">Installala come le altre app: poi la apri dalla sua icona.</p><div class="actions"><button class="primary" id="install">Installa app sul telefono</button></div></section>':''}
  <section class="card"><h3>Copia di sicurezza</h3>${lastOperation()?`<p class="small">Ultima operazione: ${esc(lastOperation())}.</p>`:''}<p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
  <section class="card"><h3>Telefoni collegati</h3><p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p>${expirySoon?'<p class="warning">Il collegamento scadrà tra poco: Domenico deve rinnovarlo prima che si fermi.</p>':''}${syncClient&&syncClient.meta().lastSync?`<p class="small">Ultimo aggiornamento: ${new Date(syncClient.meta().lastSync).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}.</p>`:''}<div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()&&!syncClient.meta().authError?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
@@ -530,10 +531,11 @@ function bindCommon(){
  });
  bindSingleRows();
  const u=$('#undo');if(u)u.onclick=undo;
- const ins=$('#install');if(ins)ins.onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;render()};
+ const ins=$('#install');if(ins)ins.onclick=async()=>{if(!installPrompt)return;const promptEvent=installPrompt;installPrompt=null;window.__magazzinoInstallPrompt=null;try{await promptEvent.prompt();await promptEvent.userChoice}catch(e){}render()};
  const mt=$('#mode-toggle');if(mt)mt.onclick=()=>{mode=mode==='prova'?'condiviso':'prova';localStorage.setItem('magazzino-carmela-mode',mode);state=load();lastResult=mode==='prova'?'Modalità prova attiva: il magazzino vero non cambia.':'Sei tornata al magazzino vero.';render()};
 }
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(view.name==='home')render()});
+window.addEventListener('magazzino-install-ready',()=>{installPrompt=window.__magazzinoInstallPrompt;if(['home','stock'].includes(view.name))render()});
+window.addEventListener('magazzino-installed',()=>{installPrompt=null;lastResult='App installata sul telefono.';if(['home','stock'].includes(view.name))render()});
 window.addEventListener('storage',e=>{if(e.key===key()){state=load();if(view.name==='flow')updateFlowList();else if(['home','stock'].includes(view.name))render()}});
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){stopCamera();return}
@@ -556,9 +558,9 @@ if('serviceWorker' in navigator){
  const updateReloadSafe=()=>['home','stock'].includes(view.name)&&!busy&&!stream&&!autoScanner&&!document.querySelector('#modal-root .modal-back')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement&&document.activeElement.tagName);
  const reloadForUpdate=()=>{
   if(!updateReloadPending)return;
-  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v11')){updateReloadPending=false;return}
+  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v12')){updateReloadPending=false;return}
   if(!updateReloadSafe()){clearTimeout(updateReloadTimer);updateReloadTimer=setTimeout(reloadForUpdate,1000);return}
-  sessionStorage.setItem('magazzino-carmela-update-reloaded-v11','1');
+  sessionStorage.setItem('magazzino-carmela-update-reloaded-v12','1');
   window.location.reload();
  };
  navigator.serviceWorker.addEventListener('controllerchange',()=>{
@@ -569,7 +571,7 @@ if('serviceWorker' in navigator){
  });
  window.addEventListener('load',async()=>{
   try{
-   const reg=await navigator.serviceWorker.register('sw.js?v=11',{updateViaCache:'none'});
+   const reg=await navigator.serviceWorker.register('sw.js',{updateViaCache:'none'});
    const activateWaiting=()=>{if(reg.waiting)reg.waiting.postMessage({type:'SKIP_WAITING'})};
    const checkUpdate=()=>reg.update().then(activateWaiting).catch(()=>{});
    activateWaiting();checkUpdate();
