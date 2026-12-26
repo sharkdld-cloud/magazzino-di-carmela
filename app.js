@@ -7,45 +7,126 @@ const moneyInput=c=>c===null||c===undefined?'':(c/100).toFixed(2).replace('.',',
 let mode=localStorage.getItem('magazzino-carmela-mode')||'condiviso';
 const key=()=>mode==='prova'?'magazzino-carmela-prova-v1':'magazzino-carmela-condiviso-v1';
 const histKey=()=>key()+'-annulla';
-let loadWarning='',state=load(),view={name:'home'},selection=(()=>{try{return JSON.parse(localStorage.getItem('magazzino-carmela-bozza'))||{}}catch(e){return{}}})(),search='',busy=false,stream=null,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false,syncPushBusy=false;
+let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selection={},search='',busy=false,stream=null,autoScanner=null,cameraSession=0,barcodeDetector=null,detectorUnavailable=false,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false,syncAgain=false,localRevision=0,conflictPromptSha='',syncStatusText='',nextSyncAt=0,remoteChangedWhileEditing=false;
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
 // Il codice privato non viaggia mai in un link: Domenico lo incolla una volta su ogni telefono.
-async function syncPull(show){
- if(!syncClient||!syncClient.config()||mode==='prova'||syncBusy)return;syncBusy=true;
- try{const r=await syncClient.pull();const m=syncClient.meta();
-  if(r.status==='ok'){
-   if(m.pending&&r.sha!==m.sha){confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{syncClient.setMeta({...m,sha:r.sha,pending:true});await syncPush(true)},'Tieni quelli di questo telefono');const no=$('#modal-no');if(no){no.textContent='Prendi quelli dell’altro telefono';no.onclick=()=>{$('#modal-root').innerHTML='';localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima di prendere il magazzino dell’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();toast('Magazzino aggiornato.')}}return}
-   if(m.pending&&r.sha===m.sha){syncBusy=false;await syncPush(true);return}
-   if(r.sha!==m.sha){localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima dell’aggiornamento dall’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();if(show)toast('Magazzino aggiornato.')}
-  }else if(r.status==='empty'){await syncPush(true)}
- }catch(e){if(e&&e.auth)syncClient.markAuthError();if(show||(e&&e.auth))toast(e.message||'Collegamento non riuscito. I dati restano sul telefono.')}
- finally{syncBusy=false}
+function setSyncStatus(text){
+ syncStatusText=text||'';
+ const el=$('#sync-status');if(el){el.textContent=syncStatusText;el.hidden=!syncStatusText}
 }
-async function syncPush(force){
- if(!syncClient||!syncClient.config()||mode==='prova'||syncPushBusy)return;
- if(!navigator.onLine){syncClient.markPending();return}
- syncPushBusy=true;
- try{const r=await syncClient.push(state);if(r.status==='conflict'){syncPushBusy=false;await syncPull(true);return}}
- catch(e){if(e&&e.auth){syncClient.markAuthError();toast(e.message)}else syncClient.markPending()}
- finally{syncPushBusy=false}
+function refreshAfterSync(){
+ const scrollY=window.scrollY,searchEl=$('#search'),hadFocus=searchEl&&document.activeElement===searchEl,pos=hadFocus?searchEl.selectionStart:null;
+ const singlePrice=$('#sale-price')?$('#sale-price').value:null,multiTotal=$('#multi-total')?$('#multi-total').value:null;
+ if(view.name==='flow')updateFlowList();
+ else if(['home','stock','multi','promo','single'].includes(view.name))render();
+ else return;
+ if(singlePrice!==null&&$('#sale-price'))$('#sale-price').value=singlePrice;
+ if(multiTotal!==null&&$('#multi-total'))$('#multi-total').value=multiTotal;
+ window.scrollTo({top:scrollY,behavior:'instant'});
+ if(hadFocus){const n=$('#search');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}}
 }
-function queueSync(){if(mode==='prova'||!syncClient)return;syncClient.markPending();if(!syncClient.config())return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncPush(),700)}
+function sameWarehouse(a,b){
+ const clean=x=>{const c=L.clone(x);delete c.updatedAt;return JSON.stringify(c)};
+ return clean(a)===clean(b);
+}
+function applyRemoteState(remote,sha){
+ localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
+ pushHistory('Prima dell’aggiornamento dall’altro telefono');
+ state=remote;localStorage.setItem(key(),JSON.stringify(state));
+ syncClient.setMeta({...syncClient.meta(),sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
+ if(['edit','new','link','unknown'].includes(view.name))remoteChangedWhileEditing=true;
+ conflictPromptSha='';setSyncStatus('');refreshAfterSync();
+ toast(`Magazzino aggiornato: ${L.totals(state).pieces} pezzi.`);
+}
+function showSyncConflict(remote,sha){
+ if(conflictPromptSha===sha)return;
+ if($('#modal-root').innerHTML.trim())return;
+ conflictPromptSha=sha;setSyncStatus('Magazzino cambiato su due telefoni: scegli quale tenere.');
+ confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{
+  conflictPromptSha='';const m=syncClient.meta();syncClient.setMeta({...m,sha,pending:true,conflict:false});await syncPush(true);
+ },'Tieni quelli di questo telefono');
+ const no=$('#modal-no');
+ if(no){no.textContent='Prendi quelli dell’altro telefono';no.onclick=()=>{$('#modal-root').innerHTML='';applyRemoteState(remote,sha)}}
+}
+async function pullOnce(show){
+ const before=syncClient.meta();
+ const r=await syncClient.pull();
+ const m=syncClient.meta();
+ if(r.status==='empty')return'push';
+ if(r.status!=='ok')return null;
+ if(m.pending){
+  if(sameWarehouse(state,r.state)){
+   syncClient.setMeta({...syncClient.meta(),sha:r.sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
+   setSyncStatus('');return null;
+  }
+  if(r.sha===m.sha)return'push';
+  showSyncConflict(r.state,r.sha);return null;
+ }
+ if(r.sha!==m.sha)applyRemoteState(r.state,r.sha);
+ else if(show&&before.sha)toast('Magazzino già aggiornato.');
+ return null;
+}
+async function pushLoop(){
+ while(syncClient.meta().pending){
+  if(!navigator.onLine){setSyncStatus('Cambiamenti da mandare: ci penso io appena torna internet.');return}
+  const revision=localRevision,snapshot=L.clone(state);
+  const r=await syncClient.push(snapshot);
+  if(r.status==='conflict'){setSyncStatus('Magazzino cambiato su due telefoni: controllo cosa è successo.');return'pull'}
+  if(localRevision!==revision){
+   // Un'altra modifica è arrivata mentre inviavo la precedente: non perderla, invia subito anche lei.
+   syncClient.markPending();continue;
+  }
+  setSyncStatus('');return null;
+ }
+ return null;
+}
+async function runSync(kind,show=false,force=false){
+ if(!syncClient||!syncClient.config()||mode==='prova')return;
+ if(!show&&!force&&Date.now()<nextSyncAt)return;
+ if(syncBusy){syncAgain=true;return}
+ syncBusy=true;
+ try{
+  let next=kind==='push'&&syncClient.meta().pending?'push':'pull';
+  for(let i=0;i<4&&next;i++){
+   next=next==='push'?await pushLoop():await pullOnce(show);
+   show=false;
+  }
+ }catch(e){
+  if(e&&e.auth){syncClient.markAuthError();nextSyncAt=Date.now()+10*60*1000;setSyncStatus('Collegamento da rinnovare: i dati restano sul telefono.')}
+  else{nextSyncAt=Date.now()+30*1000;if(kind==='push')syncClient.markPending();setSyncStatus(syncClient.meta().pending?'Cambiamenti da mandare: riprovo da sola tra pochi secondi.':'Collegamento in attesa: riprovo da sola tra pochi secondi.')}
+  if(show||(e&&e.auth))toast(e.message||'Collegamento non riuscito. I dati restano sul telefono.');
+ }finally{
+  syncBusy=false;
+  if(syncAgain){syncAgain=false;setTimeout(()=>runSync(syncClient.meta().pending?'push':'pull'),100)}
+ }
+}
+async function syncPull(show){return runSync('pull',show)}
+async function syncPush(){return runSync('push')}
+function queueSync(){
+ if(mode==='prova'||!syncClient)return;
+ syncClient.markPending();
+ if(!syncClient.config())return;
+ setSyncStatus('Sto mandando il cambiamento all’altro telefono…');
+ clearTimeout(syncTimer);syncTimer=setTimeout(()=>runSync('push',false,true),150);
+}
+function syncTick(){if(!document.hidden&&navigator.onLine)runSync(syncClient&&syncClient.meta().pending?'push':'pull')}
 function fresh(){return L.clone(D.INITIAL)}
-function load(){try{const raw=localStorage.getItem(key());if(!raw)return fresh();const x=JSON.parse(raw);if(L.validateState(x).ok)return x;localStorage.setItem(key()+'-copia-non-valida',raw);loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}catch(e){try{localStorage.setItem(key()+'-copia-non-valida',localStorage.getItem(key())||'')}catch(_){}loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}return fresh()}
-function save(){state.updatedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify(state));window.dispatchEvent(new CustomEvent('magazzino-aggiornato',{detail:{mode,state:L.clone(state)}}));queueSync()}
+function load(){try{const raw=localStorage.getItem(key());if(!raw)return fresh();const x=JSON.parse(raw);if(L.validateState(x).ok)return x;localStorage.setItem(key()+'-copia-non-valida',raw);localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}catch(e){try{localStorage.setItem(key()+'-copia-non-valida',localStorage.getItem(key())||'')}catch(_){}localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}return fresh()}
+function save(){localRevision++;state.updatedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify(state));window.dispatchEvent(new CustomEvent('magazzino-aggiornato',{detail:{mode,state:L.clone(state)}}));queueSync()}
 function pushHistory(label){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}h.push({label,state:L.clone(state),at:Date.now()});localStorage.setItem(histKey(),JSON.stringify(h.slice(-30)))}
 function canUndo(){try{return (JSON.parse(localStorage.getItem(histKey()))||[]).length>0}catch(e){return false}}
+function lastOperation(){try{const h=JSON.parse(localStorage.getItem(histKey()))||[];return h.length?h[h.length-1].label:''}catch(e){return''}}
 function commit(next,label,message){pushHistory(label);state=next;save();lastResult=message;render();document.body.classList.add('tap-lock');setTimeout(()=>document.body.classList.remove('tap-lock'),650)}
 function undo(){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}const last=h.pop();if(!last)return;localStorage.setItem(histKey(),JSON.stringify(h));state=last.state;save();lastResult='Annullato: tutto come prima.';view={name:'home'};render();toast(lastResult)}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),3400)}
-function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+function stopCamera(){cameraSession++;if(autoScanner){autoScanner.stop();autoScanner=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 function go(v){stopCamera();view=v;search='';render();window.scrollTo({top:0,behavior:'instant'})}
 function header(title,sub=''){return `<div class="topbar"><button class="back" data-go="home" aria-label="Indietro">‹</button><div><h2>${esc(title)}</h2>${sub?`<p class="subtitle">${esc(sub)}</p>`:''}</div></div>`}
 function product(id){return state.products.find(p=>p.id===id)}
 function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||L.normName(p.group||'').includes(q)||(q.includes('welcome')&&/^PK/.test(p.internal||''))||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
 function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
 function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
-function cameraCard(action){return `<section class="card camera-card"><h3>Inquadra il codice sul retro</h3><p>Quando il codice si vede bene, tocca il tasto.</p><video id="camera" playsinline muted></video><div class="actions"><button class="primary ${action==='carica'?'green-btn':''}" id="shoot">📷 Scatta la foto</button><button class="secondary" id="phone-camera">Usa la fotocamera del telefono</button></div><p class="small" id="camera-msg"></p></section>`}
+function cameraCard(action){return `<section class="card camera-card"><h3>Inquadra il codice sul retro</h3><p>Aspetta un attimo: lo riconosco da solo.</p><video id="camera" playsinline muted></video><div class="actions"><button class="primary ${action==='carica'?'green-btn':''}" id="shoot">📷 Scatta la foto</button><button class="secondary" id="phone-camera">Usa la fotocamera del telefono</button></div><p class="small" id="camera-msg" aria-live="polite">Sto cercando il codice…</p></section>`}
 function render(){
  stopCamera();
  if(view.name==='home')return renderHome();
@@ -61,7 +142,7 @@ function render(){
 }
 function renderHome(){
  const t=L.totals(state);
- app.innerHTML=`<section class="hero"><h1>Magazzino<br>di Carmela</h1><p>${t.pieces} pezzi in magazzino</p>${mode==='prova'?'<p class="warning">Modalità prova: non cambia il magazzino vero.</p>':''}</section>
+ app.innerHTML=`<section class="hero"><h1>Magazzino<br>di Carmela</h1><p>${t.pieces} pezzi in magazzino</p>${mode==='prova'?'<p class="warning">Modalità prova: non cambia il magazzino vero.</p>':''}<p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p></section>
  <nav class="home-actions">
  <button class="home-btn green" data-go="carica"><span class="ico">+</span><span><strong>Carica</strong><small>È arrivato qualcosa</small></span></button>
  <button class="home-btn rose" data-go="venduto"><span class="ico">€</span><span><strong>Venduto</strong><small>Segna una vendita</small></span></button>
@@ -74,16 +155,23 @@ function renderHome(){
 `;
  bindCommon();
 }
-function renderFlow(){
+function bindSingleRows(){document.querySelectorAll('[data-single]').forEach(b=>b.onclick=()=>go({name:'single',id:b.dataset.single,action:b.dataset.action,qty:1}))}
+function updateFlowList(){
+ if(view.name!=='flow')return;const el=$('#flow-list');if(!el)return;
  const action=view.action,isLoad=action==='carica';
  const list=filtered(isLoad?state.products:state.products.filter(p=>p.qty>0));
+ el.innerHTML=list.map(p=>rowSingle(p,action)).join('')||'<p class="small">Nessun prodotto trovato.</p>';
+ bindSingleRows();
+}
+function renderFlow(){
+ const action=view.action,isLoad=action==='carica';
  app.innerHTML=`${header(isLoad?'Carica':'Venduto',isLoad?'Prodotti arrivati':'Segna una vendita')}
  ${cameraCard(action)}
  ${!isLoad?'<button class="primary gold-btn" data-go="multi">Più prodotti insieme</button>':''}
- <section class="card"><h3>${isLoad?'Oppure scegli dall’elenco':'Oppure scegli dall’elenco'}</h3><input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
- <div class="list">${list.map(p=>rowSingle(p,action)).join('')||'<p class="small">Nessun prodotto trovato.</p>'}</div>
+ <section class="card"><h3>Oppure scegli dall’elenco</h3><input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
+ <div class="list" id="flow-list"></div>
  ${isLoad?'<div class="actions"><button class="secondary" data-go="new">Non lo trovi? Aggiungi prodotto nuovo</button></div>':''}</section>`;
- bindCommon();bindCamera(action);bindSearch();
+ bindCommon();updateFlowList();bindCamera(action);bindSearch(updateFlowList);
 }
 function renderSingle(){
  const p=product(view.id),isLoad=view.action==='carica';if(!p)return go({name:'home'});
@@ -116,8 +204,10 @@ function renderSingle(){
  };
 }
 function formError(msg){const e=$('#form-error');if(e)e.textContent=msg;toast(msg)}
-function saveDraft(){localStorage.setItem('magazzino-carmela-bozza',JSON.stringify(selection))}
-function renderMulti(promo){saveDraft();
+function draftKey(promo){return `magazzino-carmela-bozza-${mode}-${promo?'promo':'multi'}`}
+function loadDraft(promo){try{selection=JSON.parse(localStorage.getItem(draftKey(promo)))||{}}catch(e){selection={}}let changed=false;for(const id of Object.keys(selection)){const p=product(id);if(!p||p.qty<=0){delete selection[id];changed=true}else if(selection[id]>p.qty){selection[id]=p.qty;changed=true}}if(changed)localStorage.setItem(draftKey(promo),JSON.stringify(selection))}
+function saveDraft(promo){localStorage.setItem(draftKey(promo),JSON.stringify(selection))}
+function renderMulti(promo){loadDraft(promo);
  const list=filtered(state.products.filter(p=>p.qty>0));
  const pieces=Object.values(selection).reduce((a,b)=>a+b,0);
  const auto=Object.entries(selection).reduce((a,[id,q])=>{const p=product(id);return a+(p&&p.sale?p.sale*q:0)},0);
@@ -131,9 +221,9 @@ function renderMulti(promo){saveDraft();
  <div id="form-error" class="error"></div>
  <button class="primary ${promo?'gold-btn':''}" id="confirm-multi" ${(promo&&pieces!==promoPieces)||(!promo&&pieces===0)?'disabled':''}>${promo?(pieces<promoPieces?`Scegli ancora ${promoPieces-pieces} ${promoPieces-pieces===1?'prodotto':'prodotti'}`:`✓ Conferma Promo: scala ${promoPieces} pezzi`):`✓ Conferma: scala ${pieces} ${pieces===1?'pezzo':'pezzi'}`}</button></div>`;
  bindCommon();bindSearch();
- document.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>{const p=product(b.dataset.inc),q=selection[p.id]||0;if(promo&&pieces>=promoPieces)return toast(`Per la Promo sono ${promoPieces} prodotti.`);if(q>=p.qty)return toast(`Ce ne sono solo ${p.qty}.`);selection[p.id]=q+1;render()});
- document.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.dec;selection[id]=Math.max(0,(selection[id]||0)-1);if(!selection[id])delete selection[id];render()});
- const totalEl=$('#multi-total');if(totalEl)totalEl.onchange=()=>{const m=L.parseMoney(totalEl.value);if(m.ok)view.total=m.cents};
+ document.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>{const p=product(b.dataset.inc),q=selection[p.id]||0;if(promo&&pieces>=promoPieces)return toast(`Per la Promo sono ${promoPieces} prodotti.`);if(q>=p.qty)return toast(`Ce ne sono solo ${p.qty}.`);selection[p.id]=q+1;saveDraft(promo);render()});
+ document.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.dec;selection[id]=Math.max(0,(selection[id]||0)-1);if(!selection[id])delete selection[id];saveDraft(promo);render()});
+ const totalEl=$('#multi-total');if(totalEl)totalEl.oninput=()=>{const m=L.parseMoney(totalEl.value);if(m.ok)view.total=m.cents};
  $('#confirm-multi').onclick=()=>{
   if(busy)return;busy=true;
   try{
@@ -148,11 +238,13 @@ function renderMulti(promo){saveDraft();
 function finishMulti(promo,cents,allowZero){
  const r=L.applySale(state,selection,cents,{exact:promo?(state.promoPieces||5):undefined,allowZero});
  if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','Li stai regalando?',()=>finishMulti(promo,cents,true));return formError(r.error)}
- selection={};localStorage.removeItem('magazzino-carmela-bozza');view={name:'home'};
+ selection={};localStorage.removeItem(draftKey(promo));view={name:'home'};
  commit(r.state,promo?'Promo':'Vendita più prodotti',`Vendita segnata. ${r.pieces} pezzi scalati dal magazzino. Incassato ${euro(cents)}.${r.finished.length?` Finiti: ${r.finished.join(', ')}.`:''}`);
 }
 function renderStock(){
  const t=L.totals(state),list=filtered(state.products.filter(p=>p.qty>0));
+ const connectedAt=syncClient&&syncClient.meta().connectedAt?Date.parse(syncClient.meta().connectedAt):0;
+ const expirySoon=connectedAt&&Date.now()-connectedAt>330*24*60*60*1000;
  app.innerHTML=`${header('Rimanenza','Cosa c’è in magazzino')}
  <input class="search" id="search" placeholder="Cerca un prodotto" value="${esc(search)}" autocomplete="off">
  <div class="list">${list.map(p=>`<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.internal?esc(p.internal):''}</div></div><span class="qty-badge">${p.qty} ${p.qty===1?'pezzo':'pezzi'}</span><button class="secondary" style="width:auto;padding:9px 13px;min-height:44px" data-edit="${p.id}">Modifica</button></div>`).join('')||'<p class="small">Nessun prodotto trovato.</p>'}</div>
@@ -166,8 +258,8 @@ function renderStock(){
  <div class="account"><span>Valore iniziale</span><strong>${euro(state.valoreIniziale)}</strong></div>
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
- <section class="card"><h3>Copia di sicurezza</h3><p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
- <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
+ <section class="card"><h3>Copia di sicurezza</h3>${lastOperation()?`<p class="small">Ultima operazione: ${esc(lastOperation())}.</p>`:''}<p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
+ <section class="card"><h3>Telefoni collegati</h3><p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p>${expirySoon?'<p class="warning">Il collegamento scadrà tra poco: Domenico deve rinnovarlo prima che si fermi.</p>':''}<div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
@@ -189,7 +281,7 @@ function renderStock(){
    try{
     const test=await syncClient.pull(parsed.config);
     if(test.status!=='ok'&&test.status!=='empty')throw new Error('Collegamento non riuscito.');
-    const apply=async()=>{syncClient.configure(parsed.config);root.innerHTML='';await syncPull(true);render();toast('Telefono collegato. Da ora si aggiorna da solo.')};
+    const apply=async()=>{syncClient.configure(parsed.config,{resetConnectedAt:true});root.innerHTML='';await syncPull(true);render();toast('Telefono collegato. Da ora si aggiorna da solo.')};
     if(syncClient.config())confirmModal('Cambiare collegamento?','Questo telefono userà il nuovo codice. I dati di adesso non saranno cancellati senza chiedertelo.',apply,'Sì, cambia collegamento');
     else await apply();
    }catch(e){err.textContent=e.message||'Codice non giusto.';btn.disabled=false;btn.textContent='Prova e collega'}
@@ -274,6 +366,7 @@ function renderEdit(){
  $('#save-edit').onclick=()=>{
   const input={name:$('#edit-name').value,qty:$('#edit-qty').value,cost:$('#edit-cost').value,sale:$('#edit-sale').value,code:$('#edit-code').value};
   confirmModal('Salvare le modifiche?',`${input.name}: ${input.qty} pezzi. Non sarà segnato come carico o vendita.`,()=>{
+   if(remoteChangedWhileEditing){remoteChangedWhileEditing=false;toast('Il magazzino è cambiato dall’altro telefono: controlla i dati aggiornati e riprova.');go({name:'stock'});return}
    const doEdit=allowZero=>{const r=L.updateProduct(state,p.id,{...input,allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>doEdit(true));return formError(r.error)}view={name:'home'};commit(r.state,'Modifica '+r.product.name,`Modifiche salvate: ${r.product.name}, ${r.product.qty} pezzi.`)};
    doEdit(false);
   },'Sì, salva');
@@ -289,16 +382,15 @@ function confirmModal(title,text,onYes,yesText='Sì, conferma'){
  $('#modal-no').onclick=()=>root.innerHTML='';
  $('#modal-yes').onclick=()=>{root.innerHTML='';onYes()};
 }
-async function startCamera(){
- const video=$('#camera'),msg=$('#camera-msg');if(!video)return;
- try{
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
-  video.srcObject=stream;video.classList.add('on');await video.play();
- }catch(e){if(msg)msg.textContent='La fotocamera dentro l’app non è partita. Tocca “Usa la fotocamera del telefono” oppure scegli dall’elenco.'}
+function getBarcodeDetector(){
+ if(detectorUnavailable||typeof BarcodeDetector==='undefined')return null;
+ if(!barcodeDetector){try{barcodeDetector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','qr_code']})}catch(e){detectorUnavailable=true;return null}}
+ return barcodeDetector;
 }
-async function decodeCanvas(canvas){
- if('BarcodeDetector' in window){
-  try{const d=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','qr_code']});const r=await d.detect(canvas);if(r.length)return r[0].rawValue}catch(e){}
+async function decodeCanvas(canvas,allowDetector=true){
+ if(allowDetector){
+  const detector=getBarcodeDetector();
+  if(detector){try{const r=await detector.detect(canvas);if(r.length)return r[0].rawValue}catch(e){detectorUnavailable=true;barcodeDetector=null}}
  }
  if(window.ZXing&&ZXing.BrowserMultiFormatReader){
   const reader=new ZXing.BrowserMultiFormatReader();
@@ -307,26 +399,84 @@ async function decodeCanvas(canvas){
  }
  throw new Error('Lettore non disponibile');
 }
-async function handleCode(code,action){
- const clean=L.normCode(code);if(/^\d{13}$/.test(clean)&&!L.validEan13(clean)){toast('Questo codice non si legge bene. Scattalo di nuovo più da vicino.');return}const p=L.findByCode(state,clean);
+function acceptableProductCode(code){
+ const clean=L.normCode(code);
+ return !!clean&&!String(code).startsWith('MAGAZZINO-CARMELA:')&&(!/^\d{13}$/.test(clean)||L.validEan13(clean));
+}
+async function handleCode(code,action,automatic=false){
+ const clean=L.normCode(code);
+ if(!acceptableProductCode(code)){
+  const msg=$('#camera-msg');if(msg)msg.textContent='Codice non chiaro. Avvicina il telefono e aspetta.';
+  if(!automatic)toast('Questo codice non si legge bene. Riprova più da vicino.');
+  return false;
+ }
+ const p=L.findByCode(state,clean);
  stopCamera();
- if(p){toast('Prodotto riconosciuto: '+p.name);go({name:'single',id:p.id,action,qty:1})}
+ if(navigator.vibrate)navigator.vibrate(60);
+ if(p&&action==='venduto'&&p.qty<=0){toast(p.name+' è finito: non ce ne sono in magazzino.');go({name:'flow',action})}else if(p){toast('Prodotto riconosciuto: '+p.name);go({name:'single',id:p.id,action,qty:1})}
  else go({name:'unknown',code:clean,action});
+ return true;
+}
+async function decodeVideoFrame(video,canvas){
+ if(!stream||!video||!video.videoWidth||video.readyState<2)return null;
+ const detector=getBarcodeDetector();
+ if(detector){
+  try{const r=await detector.detect(video);return r.length?r[0].rawValue:null}
+  catch(e){detectorUnavailable=true;barcodeDetector=null}
+ }
+ const scale=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
+ canvas.width=Math.max(1,Math.round(video.videoWidth*scale));canvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+ canvas.getContext('2d',{willReadFrequently:true}).drawImage(video,0,0,canvas.width,canvas.height);
+ try{return await decodeCanvas(canvas,false)}catch(e){return null}
+}
+async function startCamera(action){
+ const video=$('#camera'),msg=$('#camera-msg');if(!video)return;
+ const session=++cameraSession;
+ try{
+  const nextStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+  if(session!==cameraSession||view.name!=='flow'||view.action!==action){nextStream.getTracks().forEach(t=>t.stop());return}
+  stream=nextStream;video.srcObject=stream;video.classList.add('on');await video.play();
+  if(session!==cameraSession)return;
+  if(msg)msg.textContent='Sto cercando il codice…';
+  const canvas=document.createElement('canvas');
+  const useDetector=!!getBarcodeDetector();
+  autoScanner=window.CARMELA_SCANNER.createAutoScanner({
+   decodeFrame:()=>decodeVideoFrame(video,canvas),
+   isAcceptable:acceptableProductCode,
+   onRejected:()=>{const m=$('#camera-msg');if(m)m.textContent='Codice non chiaro. Avvicina il telefono e aspetta.'},
+   onCode:code=>handleCode(code,action,true),
+   intervalMs:useDetector?140:420
+  });
+  autoScanner.start();
+ }catch(e){
+  if(session===cameraSession&&msg)msg.textContent='La fotocamera dentro l’app non è partita. Tocca “Usa la fotocamera del telefono” oppure scegli dall’elenco.';
+ }
 }
 function bindCamera(action){
- startCamera();
+ startCamera(action);
  const shoot=$('#shoot'),msg=$('#camera-msg');
  shoot.onclick=async()=>{
   const video=$('#camera');
-  if(!stream||!video.videoWidth){$('#camera-file').dataset.action=action;$('#camera-file').click();return}
+  if(!stream||!video.videoWidth){stopCamera();$('#camera-file').dataset.action=action;$('#camera-file').click();return}
+  if(autoScanner){autoScanner.stop();autoScanner=null}
   shoot.disabled=true;shoot.textContent='Sto leggendo il codice…';
   try{
-   const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight;
-   canvas.getContext('2d').drawImage(video,0,0);
-   await handleCode(await decodeCanvas(canvas),action);
-  }catch(e){msg.textContent='Codice non letto. Avvicina il telefono al codice e riprova, oppure scegli dall’elenco.';shoot.disabled=false;shoot.textContent='📷 Scatta la foto'}
+   const canvas=document.createElement('canvas');const scale=Math.min(1,1600/Math.max(video.videoWidth,video.videoHeight));
+   canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+   canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+   const handled=await handleCode(await decodeCanvas(canvas),action,false);
+   if(!handled)throw new Error('Codice non chiaro');
+  }catch(e){
+   msg.textContent='Codice non letto. Avvicina il telefono al codice e aspetta, oppure scegli dall’elenco.';
+   shoot.disabled=false;shoot.textContent='📷 Scatta la foto';
+   if(stream&&view.name==='flow'&&view.action===action){
+    const canvas=document.createElement('canvas');const useDetector=!!getBarcodeDetector();
+    autoScanner=window.CARMELA_SCANNER.createAutoScanner({decodeFrame:()=>decodeVideoFrame(video,canvas),isAcceptable:acceptableProductCode,onRejected:()=>{const m=$('#camera-msg');if(m)m.textContent='Codice non chiaro. Avvicina il telefono e aspetta.'},onCode:code=>handleCode(code,action,true),intervalMs:useDetector?140:420});
+    autoScanner.start();
+   }
+  }
  };
- $('#phone-camera').onclick=()=>{$('#camera-file').dataset.action=action;$('#camera-file').click()};
+ $('#phone-camera').onclick=()=>{stopCamera();$('#camera-file').dataset.action=action;$('#camera-file').click()};
 }
 $('#camera-file').addEventListener('change',async e=>{
  const file=e.target.files[0],action=e.target.dataset.action||'carica';e.target.value='';if(!file)return;
@@ -355,7 +505,7 @@ $('#qr-file').addEventListener('change',async e=>{
   syncClient.configure(parsed.config);await syncPull(true);render();toast('Telefono collegato. Da ora si aggiorna da solo.');
  }catch(err){toast(err.message||'QR non letto. Riprova più da vicino.')}
 });
-function bindSearch(){const s=$('#search');if(!s)return;s.oninput=()=>{search=s.value;const pos=s.selectionStart;render();const n=$('#search');if(n){n.focus();n.setSelectionRange(pos,pos)}}}
+function bindSearch(onUpdate){const s=$('#search');if(!s)return;s.oninput=()=>{search=s.value;if(onUpdate){onUpdate();return}const pos=s.selectionStart;render();const n=$('#search');if(n){n.focus();n.setSelectionRange(pos,pos)}}}
 function bindCommon(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
   const d=b.dataset.go;lastResult='';
@@ -366,16 +516,27 @@ function bindCommon(){
   else if(d==='multi'){go({name:'multi'})}
   else if(d==='new')go({name:'new'});
  });
- document.querySelectorAll('[data-single]').forEach(b=>b.onclick=()=>go({name:'single',id:b.dataset.single,action:b.dataset.action,qty:1}));
+ bindSingleRows();
  const u=$('#undo');if(u)u.onclick=undo;
  const ins=$('#install');if(ins)ins.onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;render()};
  const mt=$('#mode-toggle');if(mt)mt.onclick=()=>{mode=mode==='prova'?'condiviso':'prova';localStorage.setItem('magazzino-carmela-mode',mode);state=load();lastResult=mode==='prova'?'Modalità prova attiva: il magazzino vero non cambia.':'Sei tornata al magazzino vero.';render()};
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(view.name==='home')render()});
-window.addEventListener('storage',e=>{if(e.key===key()){state=load();if(['home','stock'].includes(view.name))render()}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){state=load();if(['home','stock'].includes(view.name))render();syncPull(false)}});
-window.addEventListener('online',()=>{syncPull(false).then(()=>syncPush())});
-setInterval(()=>{if(!document.hidden&&navigator.onLine)syncPull(false)},15000);
-if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');reg.update().catch(()=>{});document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})})}catch(e){}});
+window.addEventListener('storage',e=>{if(e.key===key()){state=load();if(view.name==='flow')updateFlowList();else if(['home','stock'].includes(view.name))render()}});
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){stopCamera();return}
+ state=load();
+ if(view.name==='flow'){updateFlowList();if(!stream)bindCamera(view.action)}
+ else if(['home','stock'].includes(view.name))render();
+ syncTick();
+});
+window.addEventListener('online',()=>runSync(syncClient&&syncClient.meta().pending?'push':'pull',false,true));
+window.addEventListener('offline',()=>{if(syncClient&&syncClient.meta().pending)setSyncStatus('Cambiamenti da mandare: ci penso io appena torna internet.')});
+window.addEventListener('focus',syncTick);
+window.addEventListener('pageshow',syncTick);
+setInterval(syncTick,4000);
+if(localStateCorrupt&&syncClient&&syncClient.config()&&mode!=='prova')syncClient.setMeta({...syncClient.meta(),sha:null,pending:false,conflict:false});
+if(syncClient&&syncClient.config()&&!syncClient.meta().connectedAt)syncClient.setMeta({...syncClient.meta(),connectedAt:new Date().toISOString()});
+if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');const checkUpdate=()=>reg.update().catch(()=>{});checkUpdate();setInterval(checkUpdate,15*60*1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)toast('Aggiornamento pronto: arriverà da solo alla prossima apertura.')})})}catch(e){}});
 render();syncPull(false);
 })();
