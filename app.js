@@ -167,7 +167,7 @@ function renderStock(){
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
  <section class="card"><h3>Copia di sicurezza</h3><p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
- <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button><button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
+ <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
@@ -195,6 +195,13 @@ function renderStock(){
    }catch(e){err.textContent=e.message||'Codice non giusto.';btn.disabled=false;btn.textContent='Prova e collega'}
   };
  };
+ const qrShow=$('#sync-qr-show');if(qrShow)qrShow.onclick=()=>{
+  const cfg=syncClient.config();if(!cfg)return;
+  const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal center"><h3>Collega l’altro telefono</h3><p>Mostra questo QR solo di persona, con l’altro telefono vicino. Non fotografarlo e non mandarlo in chat.</p><canvas id="sync-qr" style="width:min(82vw,420px);height:auto;image-rendering:pixelated;background:#fff"></canvas><div class="actions"><button class="primary" id="modal-no">Chiudi</button></div></div></div>`;
+  window.CARMELA_QR.draw($('#sync-qr'),'MAGAZZINO-CARMELA:'+cfg.token);
+  $('#modal-no').onclick=()=>root.innerHTML='';
+ };
+ const qrRead=$('#sync-qr-read');if(qrRead)qrRead.onclick=()=>$('#qr-file').click();
  $('#reset').onclick=()=>confirmModal('Ricominciare da capo?','Le vendite e i carichi registrati saranno cancellati e tornerai a 45 pezzi.',()=>confirmModal('Sei sicura?','Questa è l’ultima conferma. Prima salvo una copia di sicurezza sul telefono.',()=>{
    localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
    pushHistory('Prima del ripristino totale');state=fresh();save();lastResult='Fatto. Magazzino tornato a 45 pezzi.';view={name:'home'};render();toast(lastResult);
@@ -332,6 +339,22 @@ $('#camera-file').addEventListener('change',async e=>{
  }catch(err){toast('Codice non letto. Riprova più da vicino oppure scegli dall’elenco.')}
 });
 $('#backup-file').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restoreCopy(f)});
+$('#qr-file').addEventListener('change',async e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return;
+ try{
+  const img=new Image();img.src=URL.createObjectURL(file);await img.decode();
+  const canvas=document.createElement('canvas');const scale=Math.min(1,1800/Math.max(img.width,img.height));
+  canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
+  canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);URL.revokeObjectURL(img.src);
+  const text=await decodeCanvas(canvas);
+  if(!text.startsWith('MAGAZZINO-CARMELA:'))throw new Error('QR non giusto.');
+  const parsed=window.CARMELA_SYNC.parseConnectionCode(text.slice('MAGAZZINO-CARMELA:'.length));
+  if(!parsed.ok)throw new Error(parsed.error);
+  const test=await syncClient.pull(parsed.config);
+  if(test.status!=='ok'&&test.status!=='empty')throw new Error('Collegamento non riuscito.');
+  syncClient.configure(parsed.config);await syncPull(true);render();toast('Telefono collegato. Da ora si aggiorna da solo.');
+ }catch(err){toast(err.message||'QR non letto. Riprova più da vicino.')}
+});
 function bindSearch(){const s=$('#search');if(!s)return;s.oninput=()=>{search=s.value;const pos=s.selectionStart;render();const n=$('#search');if(n){n.focus();n.setSelectionRange(pos,pos)}}}
 function bindCommon(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{

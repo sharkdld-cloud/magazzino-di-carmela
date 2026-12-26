@@ -1,5 +1,5 @@
-const CACHE='magazzino-di-carmela-v3-20261226';
-const ASSETS=['./','index.html','styles.css','data.js','logic.js','zxing.min.js','sync.js','app.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png'];
+const CACHE='magazzino-di-carmela-v4-20261226';
+const ASSETS=['./','index.html','styles.css','data.js','logic.js','zxing.min.js','sync.js','qr.js','app.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png'];
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',event=>{
