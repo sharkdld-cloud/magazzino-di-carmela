@@ -63,16 +63,30 @@ function applyLoad(state,id,qty,salePrice,opts={}){
  p.qty+=v.n;next.spesoNuoviCarichi+=p.cost*v.n;
  return{ok:true,state:next,product:p};
 }
+function entriesGift(state,sel){const entries=Object.entries(sel||{}).filter(([,q])=>q>0);return entries.length>0&&entries.every(([id])=>{const p=state.products.find(x=>x.id===id);return p&&p.sale===0})}
+function ensureCatalog(state,catalog){
+ if(!state||!Array.isArray(state.products)||!Array.isArray(catalog))return state;
+ const next=clone(state);
+ for(const item of catalog){
+  const existing=next.products.find(p=>p.id===item.id);
+  if(existing){if(item.group==='Accessori'&&(!existing.group||existing.group==='Prodotti'))existing.group='Accessori';continue}
+  if(!['misurino-50-ml','tappo-salvagoccia'].includes(item.id))continue;
+  if(item.internal&&findByCode(next,item.internal))continue;
+  next.products.push(clone(item));
+ }
+ return next;
+}
 function applySale(state,sel,totalCents,opts={}){
  const v=validateSelection(state,sel,opts.exact);if(!v.ok)return v;
  if(!Number.isInteger(totalCents)||totalCents<0)return{ok:false,error:'Prezzo non giusto.'};
- if(totalCents===0&&!opts.allowZero)return{ok:false,error:'Prezzo zero: lo stai regalando?',needsZeroConfirm:true};
+ const gift=totalCents===0&&entriesGift(state,sel);
+ if(totalCents===0&&!opts.allowZero&&!gift)return{ok:false,error:'Prezzo zero: lo stai regalando?',needsZeroConfirm:true};
  const next=clone(state),finished=[];
  for(const[id,q]of Object.entries(sel)){
   if(!q)continue;const p=next.products.find(x=>x.id===id);p.qty-=q;if(p.qty===0)finished.push(p.name);
  }
  next.incassato+=totalCents;next.guadagnato+=totalCents-v.cost;
- return{ok:true,state:next,pieces:v.pieces,cost:v.cost,profit:totalCents-v.cost,finished,belowCost:totalCents<v.cost};
+ return{ok:true,state:next,pieces:v.pieces,cost:v.cost,profit:totalCents-v.cost,finished,belowCost:totalCents<v.cost,gift};
 }
 function addProduct(state,input){
  const name=String(input.name||'').trim().replace(/\s+/g,' ');
@@ -258,6 +272,6 @@ function applyLoadBatch(state,rows){
  return{ok:true,state:next,pieces,spesa};
 }
 
-const api={clone,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState,canonicalState,sameState,encodeLoadPayload,parseLoadPayload,applyLoadBatch,resolveProduct};
+const api={clone,ensureCatalog,entriesGift,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState,canonicalState,sameState,encodeLoadPayload,parseLoadPayload,applyLoadBatch,resolveProduct};
 root.CARMELA_LOGIC=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

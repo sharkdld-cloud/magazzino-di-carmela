@@ -27,7 +27,7 @@ function refreshAfterSync(){
  window.scrollTo({top:scrollY,behavior:'instant'});
  if(hadFocus){const n=$('#search');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}}
 }
-function sameWarehouse(a,b){return L.sameState(a,b)}
+function sameWarehouse(a,b){return L.sameState(L.ensureCatalog(a,D.PRODUCTS),L.ensureCatalog(b,D.PRODUCTS))}
 function applyRemoteState(remote,sha){
  // Anche con lo stesso SHA: se il contenuto è già uguale, guarisci solo i metadati senza render/loop.
  if(sameWarehouse(state,remote)){
@@ -37,7 +37,7 @@ function applyRemoteState(remote,sha){
  }
  localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
  pushHistory('Prima dell’aggiornamento dall’altro telefono');
- state=L.clone(remote);localStorage.setItem(key(),JSON.stringify(state));
+ state=L.ensureCatalog(remote,D.PRODUCTS);localStorage.setItem(key(),JSON.stringify(state));
  // Segna lo SHA come visto solo dopo aver applicato davvero il contenuto remoto.
  syncClient.setMeta({...syncClient.meta(),sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
  if(['edit','new','link','unknown'].includes(view.name))remoteChangedWhileEditing=true;
@@ -125,13 +125,13 @@ function queueSync(){
 }
 function syncTick(){if(!document.hidden&&navigator.onLine)runSync(syncClient&&syncClient.meta().pending?'push':'pull')}
 function fresh(){return L.clone(D.INITIAL)}
-function load(){try{const raw=localStorage.getItem(key());if(!raw)return fresh();const x=JSON.parse(raw);if(L.validateState(x).ok)return x;localStorage.setItem(key()+'-copia-non-valida',raw);localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}catch(e){try{localStorage.setItem(key()+'-copia-non-valida',localStorage.getItem(key())||'')}catch(_){}localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}return fresh()}
+function load(){try{const raw=localStorage.getItem(key());if(!raw)return fresh();const x=JSON.parse(raw);if(L.validateState(x).ok){const migrated=L.ensureCatalog(x,D.PRODUCTS);if(JSON.stringify(migrated)!==JSON.stringify(x))localStorage.setItem(key(),JSON.stringify(migrated));return migrated}localStorage.setItem(key()+'-copia-non-valida',raw);localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}catch(e){try{localStorage.setItem(key()+'-copia-non-valida',localStorage.getItem(key())||'')}catch(_){}localStateCorrupt=true;loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}return fresh()}
 function save(){localRevision++;state.updatedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify(state));window.dispatchEvent(new CustomEvent('magazzino-aggiornato',{detail:{mode,state:L.clone(state)}}));queueSync()}
 function pushHistory(label){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}h.push({label,state:L.clone(state),at:Date.now()});localStorage.setItem(histKey(),JSON.stringify(h.slice(-30)))}
 function canUndo(){try{return (JSON.parse(localStorage.getItem(histKey()))||[]).length>0}catch(e){return false}}
 function lastOperation(){try{const h=JSON.parse(localStorage.getItem(histKey()))||[];return h.length?h[h.length-1].label:''}catch(e){return''}}
 function commit(next,label,message){pushHistory(label);state=next;save();lastResult=message;render();document.body.classList.add('tap-lock');setTimeout(()=>document.body.classList.remove('tap-lock'),650)}
-function undo(){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}const last=h.pop();if(!last)return;localStorage.setItem(histKey(),JSON.stringify(h));state=last.state;save();lastResult='Annullato: tutto come prima.';view={name:'home'};render();toast(lastResult)}
+function undo(){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}const last=h.pop();if(!last)return;localStorage.setItem(histKey(),JSON.stringify(h));state=L.ensureCatalog(last.state,D.PRODUCTS);save();lastResult='Annullato: tutto come prima.';view={name:'home'};render();toast(lastResult)}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),3400)}
 function stopCamera(){cameraSession++;if(autoScanner){autoScanner.stop();autoScanner=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 function clearPhoto(){photoFile=null;if(photoUrl){URL.revokeObjectURL(photoUrl);photoUrl=''}}
@@ -152,8 +152,8 @@ const ICONS={
 function ico(name){return `<span class="ico" aria-hidden="true">${ICONS[name]||''}</span>`}
 function product(id){return state.products.find(p=>p.id===id)}
 function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||L.normName(p.group||'').includes(q)||(q.includes('welcome')&&/^PK/.test(p.internal||''))||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
-function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
-function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
+function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}${p.sale===0?' · Omaggio':''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
+function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}${p.sale===0?' · Omaggio':''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
 function cameraCard(action){return `<section class="card camera-card ${action}"><div class="camera-head"><span class="camera-ico" aria-hidden="true">▦</span><div><h3>Inquadra il codice</h3><p>Lo riconosco da solo</p></div></div><div class="camera-view"><video id="camera" playsinline muted aria-label="Inquadratura fotocamera per il codice a barre"></video><div class="scan-guide" aria-hidden="true"><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span><span class="scan-line"></span></div></div><p class="camera-msg" id="camera-msg" aria-live="polite">Sto cercando il codice…</p><div class="camera-fallback"><button class="secondary compact" id="shoot">Scatta foto</button><button class="secondary compact" id="phone-camera">Fotocamera telefono</button></div></section>`}
 function render(){
  stopCamera();document.body.classList.toggle('home-view',view.name==='home');
@@ -312,9 +312,9 @@ function renderSingle(){
  <p><strong>${isLoad?'Quanti ne sono arrivati?':'Quanti ne hai venduti?'}</strong></p>
  <div class="stepper big-stepper"><button id="q-dec">−</button><output id="q-out">${qty}</output><button id="q-inc">+</button></div>
  ${isLoad&&p.sale===null?`<label class="field" for="sale-price">A quanto lo vendi?</label><input class="field" id="sale-price" inputmode="decimal" placeholder="Esempio 11,00">`:''}
- ${!isLoad?`<label class="field" for="sale-price">Quanto hai incassato?</label><input class="field" id="sale-price" inputmode="decimal" value="${moneyInput(view.manualTotal!==undefined?view.manualTotal:(p.sale||0)*qty)}"><p class="small">Cambia il totale se è un’offerta.</p>`:''}
+ ${!isLoad?(p.sale===0?'<p class="warning">Omaggio: non si paga.</p>':`<label class="field" for="sale-price">Quanto hai incassato?</label><input class="field" id="sale-price" inputmode="decimal" value="${moneyInput(view.manualTotal!==undefined?view.manualTotal:(p.sale||0)*qty)}"><p class="small">Cambia il totale se è un’offerta.</p>`):''}
  <div id="form-error" class="error"></div><div id="form-warning"></div>
- <div class="actions"><button class="primary ${isLoad?'green-btn':''}" id="confirm-single">${isLoad?`Aggiungi ${qty} al magazzino`:`Segna ${qty} vendut${qty===1?'o':'i'}`}</button><button class="secondary" data-go="${view.action}">Indietro</button></div></section>`;
+ <div class="actions"><button class="primary ${isLoad?'green-btn':''}" id="confirm-single">${isLoad?`Aggiungi ${qty} al magazzino`:p.sale===0?`Dai ${qty} in omaggio`:`Segna ${qty} vendut${qty===1?'o':'i'}`}</button><button class="secondary" data-go="${view.action}">Indietro</button></div></section>`;
  bindCommon();
  const setQty=n=>{view.qty=Math.max(1,Math.min(max,n));render()};const pe=$('#sale-price');if(pe&&!isLoad)pe.oninput=()=>{const m=L.parseMoney(pe.value);view.manualTotal=m.ok?m.cents:undefined};
  $('#q-dec').onclick=()=>setQty(qty-1);$('#q-inc').onclick=()=>setQty(qty+1);
@@ -326,8 +326,8 @@ function renderSingle(){
     const doLoad=allowZero=>{const r=L.applyLoad(state,p.id,qty,priceEl?priceEl.value:undefined,{allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>doLoad(true));return formError(r.error)}commit(r.state,'Carico '+p.name,`Fatto. ${p.name}: ora ce ne sono ${r.product.qty}.`);view={name:'home'};render()};
     doLoad(false);
    }else{
-    const m=L.parseMoney($('#sale-price').value);if(!m.ok)return formError(m.error);
-    const doSale=allowZero=>{const r=L.applySale(state,{[p.id]:qty},m.cents,{allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','Lo stai regalando?',()=>doSale(true));return formError(r.error)}commit(r.state,'Vendita '+p.name,`Vendita segnata. Incassato ${euro(m.cents)}.${r.finished.length?` ${r.finished.join(', ')} è finito.`:''}`);view={name:'home'};render()};
+    const m=p.sale===0?{ok:true,cents:0}:L.parseMoney($('#sale-price').value);if(!m.ok)return formError(m.error);
+    const doSale=allowZero=>{const r=L.applySale(state,{[p.id]:qty},m.cents,{allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','Lo stai regalando?',()=>doSale(true));return formError(r.error)}commit(r.state,(r.gift?'Omaggio ':'Vendita ')+p.name,r.gift?`Omaggio segnato. Incassato ${euro(0)}.`:`Vendita segnata. Incassato ${euro(m.cents)}.${r.finished.length?` ${r.finished.join(', ')} è finito.`:''}`);view={name:'home'};render()};
     if(m.warning)return confirmModal('Controlla il prezzo',`${m.warning} Totale: ${euro(m.cents)}.`,()=>doSale(false));
     if(m.cents>0&&m.cents<p.cost*qty)return confirmModal('Attenzione',`Incassi ${euro(m.cents)}, ma ${qty===1?'il prodotto costa':'i prodotti costano'} ${euro(p.cost*qty)}. Confermi lo stesso?`,()=>doSale(false));
     doSale(false);
@@ -344,11 +344,11 @@ function renderMulti(promo){loadDraft(promo);
  const pieces=Object.values(selection).reduce((a,b)=>a+b,0);
  const auto=Object.entries(selection).reduce((a,[id,q])=>{const p=product(id);return a+(p&&p.sale?p.sale*q:0)},0);
  const promoPieces=state.promoPieces||5,promoPrice=state.promoPrice||5000;const total=promo?promoPrice:(view.total!==undefined?view.total:auto);
- const missingPrice=Object.keys(selection).some(id=>{const p=product(id);return selection[id]>0&&(!p||p.sale===null||p.sale===0)});
+ const missingPrice=Object.keys(selection).some(id=>{const p=product(id);return selection[id]>0&&(!p||p.sale===null)});
  app.innerHTML=`${header(promo?`Promo ${promoPieces} a ${euro(promoPrice)}`:'Più prodotti insieme',promo?`Scegli ${promoPieces} prodotti`:'Scegli i prodotti venduti')}
  <input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
  <div class="list">${list.map(rowSelect).join('')||'<p class="small">Nessun prodotto trovato.</p>'}</div>
- ${missingPrice&&!promo?'<div class="warning">Uno dei prodotti non ha un prezzo pronto: scrivi tu il totale vero.</div>':''}
+ ${missingPrice&&!promo?'<div class="warning">Uno dei prodotti non ha un prezzo pronto: scrivi tu il totale vero.</div>':''}${!promo&&Object.keys(selection).some(id=>selection[id]>0&&product(id)&&product(id).sale===0)?'<div class="warning">Gli accessori a 0 € sono omaggio: non aumentano l’incasso.</div>':''}
  <div class="sticky-bar"><div class="summary"><span>${pieces} ${pieces===1?'pezzo scelto':'pezzi scelti'}</span>${promo?`<span>Totale ${euro(promoPrice)}</span>`:`<label>Totale € <input id="multi-total" inputmode="decimal" value="${moneyInput(total)}"></label>`}</div>
  <div id="form-error" class="error"></div>
  <button class="primary ${promo?'gold-btn':''}" id="confirm-multi" ${(promo&&pieces!==promoPieces)||(!promo&&pieces===0)?'disabled':''}>${promo?(pieces<promoPieces?`Scegli ancora ${promoPieces-pieces} ${promoPieces-pieces===1?'prodotto':'prodotti'}`:`✓ Conferma Promo: scala ${promoPieces} pezzi`):`✓ Conferma: scala ${pieces} ${pieces===1?'pezzo':'pezzi'}`}</button></div>`;
@@ -371,7 +371,7 @@ function finishMulti(promo,cents,allowZero){
  const r=L.applySale(state,selection,cents,{exact:promo?(state.promoPieces||5):undefined,allowZero});
  if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','Li stai regalando?',()=>finishMulti(promo,cents,true));return formError(r.error)}
  selection={};localStorage.removeItem(draftKey(promo));view={name:'home'};
- commit(r.state,promo?'Promo':'Vendita più prodotti',`Vendita segnata. ${r.pieces} pezzi scalati dal magazzino. Incassato ${euro(cents)}.${r.finished.length?` Finiti: ${r.finished.join(', ')}.`:''}`);
+ commit(r.state,promo?'Promo':r.gift?'Omaggio':'Vendita più prodotti',`${r.gift?'Omaggio segnato':'Vendita segnata'}. ${r.pieces} pezzi scalati dal magazzino. Incassato ${euro(cents)}.${r.finished.length?` Finiti: ${r.finished.join(', ')}.`:''}`);
 }
 function renderStock(){
  const t=L.totals(state),list=filtered(state.products.filter(p=>p.qty>0));
@@ -396,7 +396,7 @@ function renderStock(){
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
- const rp=$('#restore-preventive');if(rp)rp.onclick=()=>{try{const payload=JSON.parse(localStorage.getItem(key()+'-prima-ripristino')),next=payload.state||payload;const v=L.validateState(next);if(!v.ok)throw new Error(v.error);const t=L.totals(next);confirmModal('Riprendere la copia di sicurezza?',`Contiene ${t.pieces} pezzi. I dati di adesso saranno sostituiti.`,()=>{pushHistory('Prima di riprendere la copia di sicurezza');state=next;save();lastResult=`Fatto. Copia di sicurezza ripresa: ${t.pieces} pezzi.`;view={name:'home'};render();toast(lastResult)},'Sì, riprendila')}catch(e){toast('La copia di sicurezza non si legge. Non ho cambiato niente.')}};
+ const rp=$('#restore-preventive');if(rp)rp.onclick=()=>{try{const payload=JSON.parse(localStorage.getItem(key()+'-prima-ripristino')),next=payload.state||payload;const v=L.validateState(next);if(!v.ok)throw new Error(v.error);const t=L.totals(next);confirmModal('Riprendere la copia di sicurezza?',`Contiene ${t.pieces} pezzi. I dati di adesso saranno sostituiti.`,()=>{pushHistory('Prima di riprendere la copia di sicurezza');state=L.ensureCatalog(next,D.PRODUCTS);save();lastResult=`Fatto. Copia di sicurezza ripresa: ${t.pieces} pezzi.`;view={name:'home'};render();toast(lastResult)},'Sì, riprendila')}catch(e){toast('La copia di sicurezza non si legge. Non ho cambiato niente.')}};
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>go({name:'edit',id:b.dataset.edit}));
  $('#edit-promo').onclick=()=>{
   const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal"><h3>Modifica Promo</h3><label class="field">Quanti prodotti?</label><input class="field" id="promo-pieces" inputmode="numeric" value="${state.promoPieces||5}"><label class="field">Prezzo totale</label><input class="field" id="promo-price" inputmode="decimal" value="${moneyInput(state.promoPrice||5000)}"><div id="promo-error" class="error"></div><div class="actions"><button class="primary gold-btn" id="promo-save">Salva Promo</button><button class="secondary" id="modal-no">Annulla</button></div></div></div>`;
@@ -445,7 +445,7 @@ async function restoreCopy(file){
   const t=L.totals(next),when=payload.savedAt?new Date(payload.savedAt).toLocaleString('it-IT'):'data non scritta';
   confirmModal('Riprendere questa copia?',`Salvata il ${when}. Contiene ${t.pieces} pezzi. I dati di adesso saranno sostituiti. Prima salvo una copia di sicurezza sul telefono.`,()=>{
    localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
-   pushHistory('Prima di riprendere una copia');state=next;save();lastResult=`Fatto. Copia ripresa: ${t.pieces} pezzi.`;view={name:'home'};render();toast(lastResult);
+   pushHistory('Prima di riprendere una copia');state=L.ensureCatalog(next,D.PRODUCTS);save();lastResult=`Fatto. Copia ripresa: ${t.pieces} pezzi.`;view={name:'home'};render();toast(lastResult);
   },'Sì, riprendi questa copia');
  }catch(e){toast(e.message||'Questa copia non va bene. Non ho cambiato niente.')}
 }
@@ -477,7 +477,7 @@ function renderUnknown(){
 function renderLink(){
  const list=filtered(state.products);
  app.innerHTML=`${header('Collega il codice','Scegli il prodotto giusto')}<input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}">
- <div class="list">${list.map(p=>`<div class="row"><button class="row-main" data-link="${p.id}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</span></button></div>`).join('')}</div>`;
+ <div class="list">${list.map(p=>`<div class="row"><button class="row-main" data-link="${p.id}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}${p.sale===0?' · Omaggio':''}</span></button></div>`).join('')}</div>`;
  bindCommon();bindSearch();
  document.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
   const doLink=replace=>{const r=L.linkCode(state,b.dataset.link,view.code,replace);if(!r.ok){if(r.needsReplaceConfirm)return confirmModal('Sostituire il codice?',r.error,()=>doLink(true),'Sì, sostituisci');return toast(r.error)}pushHistory('Collegamento codice');state=r.state;save();toast('Codice collegato a '+r.product.name+'.');go({name:'single',id:r.product.id,action:view.action,qty:1})};
@@ -689,9 +689,9 @@ if('serviceWorker' in navigator){
  const updateReloadSafe=()=>['home','stock'].includes(view.name)&&!busy&&!stream&&!autoScanner&&!document.querySelector('#modal-root .modal-back')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement&&document.activeElement.tagName);
  const reloadForUpdate=()=>{
   if(!updateReloadPending)return;
-  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v13')){updateReloadPending=false;return}
+  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v14')){updateReloadPending=false;return}
   if(!updateReloadSafe()){clearTimeout(updateReloadTimer);updateReloadTimer=setTimeout(reloadForUpdate,1000);return}
-  sessionStorage.setItem('magazzino-carmela-update-reloaded-v13','1');
+  sessionStorage.setItem('magazzino-carmela-update-reloaded-v14','1');
   window.location.reload();
  };
  navigator.serviceWorker.addEventListener('controllerchange',()=>{
