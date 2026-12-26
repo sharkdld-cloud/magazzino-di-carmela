@@ -126,7 +126,7 @@ function product(id){return state.products.find(p=>p.id===id)}
 function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||L.normName(p.group||'').includes(q)||(q.includes('welcome')&&/^PK/.test(p.internal||''))||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
 function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
 function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
-function cameraCard(action){return `<section class="card camera-card"><h3>Inquadra il codice sul retro</h3><p>Aspetta un attimo: lo riconosco da solo.</p><video id="camera" playsinline muted></video><div class="actions"><button class="primary ${action==='carica'?'green-btn':''}" id="shoot">📷 Scatta la foto</button><button class="secondary" id="phone-camera">Usa la fotocamera del telefono</button></div><p class="small" id="camera-msg" aria-live="polite">Sto cercando il codice…</p></section>`}
+function cameraCard(action){return `<section class="card camera-card ${action}"><div class="camera-head"><span class="camera-ico" aria-hidden="true">▦</span><div><h3>Inquadra il codice</h3><p>Lo riconosco da solo</p></div></div><div class="camera-view"><video id="camera" playsinline muted aria-label="Inquadratura fotocamera per il codice a barre"></video><div class="scan-guide" aria-hidden="true"><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span><span class="scan-line"></span></div></div><p class="camera-msg" id="camera-msg" aria-live="polite">Sto cercando il codice…</p><div class="camera-fallback"><button class="secondary compact" id="shoot">Scatta foto</button><button class="secondary compact" id="phone-camera">Fotocamera telefono</button></div></section>`}
 function render(){
  stopCamera();
  if(view.name==='home')return renderHome();
@@ -167,8 +167,8 @@ function renderFlow(){
  const action=view.action,isLoad=action==='carica';
  app.innerHTML=`${header(isLoad?'Carica':'Venduto',isLoad?'Prodotti arrivati':'Segna una vendita')}
  ${cameraCard(action)}
- ${!isLoad?'<button class="primary gold-btn" data-go="multi">Più prodotti insieme</button>':''}
- <section class="card"><h3>Oppure scegli dall’elenco</h3><input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
+ ${!isLoad?'<button class="secondary compact multi-link" data-go="multi">Più prodotti insieme</button>':''}
+ <section class="card flow-list-card"><h3>Oppure scegli dall’elenco</h3><input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
  <div class="list" id="flow-list"></div>
  ${isLoad?'<div class="actions"><button class="secondary" data-go="new">Non lo trovi? Aggiungi prodotto nuovo</button></div>':''}</section>`;
  bindCommon();updateFlowList();bindCamera(action);bindSearch(updateFlowList);
