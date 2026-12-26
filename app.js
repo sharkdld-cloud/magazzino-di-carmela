@@ -14,7 +14,7 @@ function setSyncStatus(text){
  const next=text||'';
  if(next===syncStatusText){const el=$('#sync-status');if(el&&el.textContent===next&&el.hidden===!next)return}
  syncStatusText=next;
- const el=$('#sync-status');if(el){el.textContent=syncStatusText;el.hidden=!syncStatusText}
+ const el=$('#sync-status');if(el){el.textContent=syncStatusText;el.hidden=!syncStatusText&&!el.classList.contains('sync-slot')}
 }
 function refreshAfterSync(){
  const scrollY=window.scrollY,searchEl=$('#search'),hadFocus=searchEl&&document.activeElement===searchEl,pos=hadFocus?searchEl.selectionStart:null;
@@ -142,7 +142,7 @@ function rowSingle(p,action){return `<div class="row"><button class="row-main" d
 function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
 function cameraCard(action){return `<section class="card camera-card ${action}"><div class="camera-head"><span class="camera-ico" aria-hidden="true">▦</span><div><h3>Inquadra il codice</h3><p>Lo riconosco da solo</p></div></div><div class="camera-view"><video id="camera" playsinline muted aria-label="Inquadratura fotocamera per il codice a barre"></video><div class="scan-guide" aria-hidden="true"><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span><span class="scan-line"></span></div></div><p class="camera-msg" id="camera-msg" aria-live="polite">Sto cercando il codice…</p><div class="camera-fallback"><button class="secondary compact" id="shoot">Scatta foto</button><button class="secondary compact" id="phone-camera">Fotocamera telefono</button></div></section>`}
 function render(){
- stopCamera();
+ stopCamera();document.body.classList.toggle('home-view',view.name==='home');
  if(view.name==='home')return renderHome();
  if(view.name==='flow')return renderFlow();
  if(view.name==='single')return renderSingle();
@@ -156,17 +156,15 @@ function render(){
 }
 function renderHome(){
  const t=L.totals(state);
- app.innerHTML=`<section class="hero"><h1>Magazzino<br>di Carmela</h1><p>${t.pieces} pezzi in magazzino</p>${mode==='prova'?'<p class="warning">Modalità prova: non cambia il magazzino vero.</p>':''}<p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p></section>
+ const homeNotice=loadWarning?`<div class="warning home-notice"><span>${esc(loadWarning)}</span></div>`:lastResult?`<div class="success home-notice"><span>${esc(lastResult)}</span>${canUndo()?'<button class="secondary" id="undo">Annulla</button>':''}</div>`:installPrompt?'<button class="install home-notice" id="install">Installa app sul telefono</button>':'';
+ app.innerHTML=`<div class="home-screen"><section class="hero">${mode==='prova'?'<p class="mode-badge">Modalità prova</p>':''}<h1 class="home-title"><span class="title-kicker">Magazzino</span><span class="title-name">di Carmela</span><span class="title-ornament" aria-hidden="true"><i></i></span></h1><p>${t.pieces} pezzi in magazzino</p><p class="small sync-slot" id="sync-status" aria-live="polite">${esc(syncStatusText)}</p></section>
  <nav class="home-actions">
  <button class="home-btn green" data-go="carica"><span class="ico">+</span><span><strong>Carica</strong><small>È arrivato qualcosa</small></span></button>
  <button class="home-btn rose" data-go="venduto"><span class="ico">€</span><span><strong>Venduto</strong><small>Segna una vendita</small></span></button>
  <button class="home-btn violet" data-go="stock"><span class="ico">≡</span><span><strong>Rimanenza</strong><small>Cosa c’è in magazzino</small></span></button>
  <button class="home-btn gold" data-go="promo"><span class="ico">★</span><span><strong>Promo ${state.promoPieces||5} a ${euro(state.promoPrice||5000).replace(',00','')}</strong><small>${state.promoPieces||5} prodotti a scelta</small></span></button>
  </nav>
- ${loadWarning?`<div class="warning">${esc(loadWarning)}</div>`:''}
- ${lastResult?`<div class="success">${esc(lastResult)}${canUndo()?'<div class="actions"><button class="secondary" id="undo">Annulla</button></div>':''}</div>`:''}
- ${installPrompt?'<button class="install" id="install">Installa app sul telefono</button>':''}
-`;
+ <div class="home-notice-slot">${homeNotice}</div></div>`;
  bindCommon();
 }
 function bindSingleRows(){document.querySelectorAll('[data-single]').forEach(b=>b.onclick=()=>go({name:'single',id:b.dataset.single,action:b.dataset.action,qty:1}))}
