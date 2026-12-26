@@ -76,21 +76,21 @@ function applySale(state,sel,totalCents,opts={}){
 }
 function addProduct(state,input){
  const name=String(input.name||'').trim().replace(/\s+/g,' ');
- if(!name)return{ok:false,error:'Scrivi il nome del prodotto.'};
+ if(!name)return{ok:false,error:'Scrivi il nome del prodotto.'};if(name.length>160)return{ok:false,error:'Il nome è troppo lungo: accorcialo un po’.'};
  if(state.products.some(p=>normName(p.name)===normName(name)))return{ok:false,error:'C’è già un prodotto con questo nome. Vuoi usare quello?',duplicateName:true};
  const cost=parseMoney(input.cost);if(!cost.ok)return{ok:false,error:'Costo: '+cost.error};
  const sale=parseMoney(input.sale);if(!sale.ok)return{ok:false,error:'Prezzo di vendita: '+sale.error};
  if(sale.cents===0&&!input.allowZero)return{ok:false,error:'Prezzo di vendita zero: è un regalo?',needsZeroConfirm:true};
  const qty=parseQty(input.qty);if(!qty.ok)return qty;if(qty.warning&&!input.allowLarge)return{ok:false,error:qty.warning,needsLargeConfirm:true};
- const code=normCode(input.code);
+ const code=normCode(input.code);if(code.length>80)return{ok:false,error:'Questo codice è troppo lungo.'};
  if(code&&findByCode(state,code))return{ok:false,error:'Questo codice è già di un altro prodotto.',duplicateCode:true};
  const next=clone(state);
- const p={id:'prodotto-'+Date.now().toString(36),name,cost:cost.cents,detail:sale.cents,sale:sale.cents,qty:qty.n,internal:'',ean:code,group:'Prodotti'};
+ const p={id:'prodotto-'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),name,cost:cost.cents,detail:sale.cents,sale:sale.cents,qty:qty.n,internal:'',ean:code,group:'Prodotti'};
  next.products.push(p);next.spesoNuoviCarichi+=p.cost*p.qty;
  return{ok:true,state:next,product:p};
 }
 function linkCode(state,id,code){
- const c=normCode(code);if(!c)return{ok:false,error:'Codice non letto.'};
+ const c=normCode(code);if(!c)return{ok:false,error:'Codice non letto.'};if(c.length>80)return{ok:false,error:'Questo codice è troppo lungo.'};
  const existing=findByCode(state,c);
  if(existing&&existing.id!==id)return{ok:false,error:`Questo codice è già di ${existing.name}.`,duplicateCode:true,product:existing};
  const next=clone(state),p=next.products.find(x=>x.id===id);
@@ -103,13 +103,13 @@ function updateProduct(state,id,input){
  const next=clone(state),p=next.products.find(x=>x.id===id);
  if(!p)return{ok:false,error:'Prodotto non trovato.'};
  const name=String(input.name||'').trim().replace(/\s+/g,' ');
- if(!name)return{ok:false,error:'Scrivi il nome del prodotto.'};
+ if(!name)return{ok:false,error:'Scrivi il nome del prodotto.'};if(name.length>160)return{ok:false,error:'Il nome è troppo lungo: accorcialo un po’.'};
  if(next.products.some(x=>x.id!==id&&normName(x.name)===normName(name)))return{ok:false,error:'C’è già un prodotto con questo nome.'};
  const qty=String(input.qty).trim();if(!/^\d+$/.test(qty)||Number(qty)>9999)return{ok:false,error:'Quantità non giusta.'};
  const cost=parseMoney(input.cost);if(!cost.ok)return{ok:false,error:'Costo: '+cost.error};
  let sale=null;
  if(String(input.sale??'').trim()!==''){const m=parseMoney(input.sale);if(!m.ok)return{ok:false,error:'Prezzo di vendita: '+m.error};sale=m.cents;if(sale===0&&!input.allowZero)return{ok:false,error:'Prezzo di vendita zero: è un regalo?',needsZeroConfirm:true}}
- const code=normCode(input.code),existing=code?findByCode(next,code):null;
+ const code=normCode(input.code);if(code.length>80)return{ok:false,error:'Questo codice è troppo lungo.'};const existing=code?findByCode(next,code):null;
  if(existing&&existing.id!==id)return{ok:false,error:`Questo codice è già di ${existing.name}.`};
  if(code&&normCode(p.internal)===code)return{ok:false,error:'Questo è già il codice del prodotto: lascia vuoto il codice a barre o scrivi quello sulla confezione.'};
  p.name=name;p.qty=Number(qty);p.cost=cost.cents;p.sale=sale;if(sale!==null&&(p.detail===null||p.detail===undefined))p.detail=sale;p.ean=code;
@@ -117,12 +117,12 @@ function updateProduct(state,id,input){
 }
 function removeProduct(state,id){
  const next=clone(state),i=next.products.findIndex(x=>x.id===id);
- if(i<0)return{ok:false,error:'Prodotto non trovato.'};
+ if(i<0)return{ok:false,error:'Prodotto non trovato.'};if(next.products.length<=1)return{ok:false,error:'Deve restare almeno un prodotto nel magazzino.'};
  const removed=next.products.splice(i,1)[0];
  return{ok:true,state:next,product:removed};
 }
 function updatePromo(state,pieces,price){
- const q=parseQty(pieces);if(!q.ok)return q;
+ const q=parseQty(pieces);if(!q.ok)return q;if(q.n>99)return{ok:false,error:'La Promo può avere al massimo 99 prodotti.'};
  const m=parseMoney(price);if(!m.ok)return m;
  if(m.cents===0)return{ok:false,error:'Il prezzo della Promo non può essere zero.'};
  const next=clone(state);next.promoPieces=q.n;next.promoPrice=m.cents;

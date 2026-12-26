@@ -38,6 +38,7 @@ function createClient(opts){
  }
  async function push(state,cfg){
   const c=cfg||config();if(!c)return{status:'not-configured'};
+  if(validate&&!validate(state).ok)throw new Error('Dati non validi: non li mando all’altro telefono.');
   const m=meta(),url=`https://api.github.com/repos/${c.owner}/${c.repo}/contents/${c.path||TARGET.path}`;
   const body={message:'Aggiorna Magazzino di Carmela',content:b64encode(JSON.stringify(state,null,2))};
   if(m.sha)body.sha=m.sha;

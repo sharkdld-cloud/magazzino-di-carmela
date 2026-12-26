@@ -42,7 +42,7 @@ function showSyncConflict(remote,sha){
  if(conflictPromptSha===sha)return;
  if($('#modal-root').innerHTML.trim())return;
  conflictPromptSha=sha;setSyncStatus('Magazzino cambiato su due telefoni: scegli quale tenere.');
- confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{
+ confirmModal('Magazzino cambiato su due telefoni',`Questo telefono: ${L.totals(state).pieces} pezzi. Altro telefono: ${L.totals(remote).pieces} pezzi. Quale vuoi tenere?`,async()=>{
   conflictPromptSha='';const m=syncClient.meta();syncClient.setMeta({...m,sha,pending:true,conflict:false});await syncPush(true);
  },'Tieni quelli di questo telefono');
  const no=$('#modal-no');
@@ -63,7 +63,7 @@ async function pullOnce(show){
   showSyncConflict(r.state,r.sha);return null;
  }
  if(r.sha!==m.sha)applyRemoteState(r.state,r.sha);
- else if(show&&before.sha)toast('Magazzino già aggiornato.');
+ else{syncClient.setMeta({...syncClient.meta(),authError:false});setSyncStatus('');if(show&&before.sha)toast('Magazzino già aggiornato.');}
  return null;
 }
 async function pushLoop(){
@@ -259,7 +259,7 @@ function renderStock(){
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
  <section class="card"><h3>Copia di sicurezza</h3>${lastOperation()?`<p class="small">Ultima operazione: ${esc(lastOperation())}.</p>`:''}<p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
- <section class="card"><h3>Telefoni collegati</h3><p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p>${expirySoon?'<p class="warning">Il collegamento scadrà tra poco: Domenico deve rinnovarlo prima che si fermi.</p>':''}<div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
+ <section class="card"><h3>Telefoni collegati</h3><p class="small" id="sync-status" ${syncStatusText?'':'hidden'}>${esc(syncStatusText)}</p><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p>${expirySoon?'<p class="warning">Il collegamento scadrà tra poco: Domenico deve rinnovarlo prima che si fermi.</p>':''}${syncClient&&syncClient.meta().lastSync?`<p class="small">Ultimo aggiornamento: ${new Date(syncClient.meta().lastSync).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}.</p>`:''}<div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button>${syncClient&&syncClient.config()&&!syncClient.meta().authError?'<button class="secondary" id="sync-qr-show">Mostra QR per l’altro telefono</button>':'<button class="secondary" id="sync-qr-read">Leggi QR dall’altro telefono</button>'}<button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
@@ -535,6 +535,7 @@ window.addEventListener('offline',()=>{if(syncClient&&syncClient.meta().pending)
 window.addEventListener('focus',syncTick);
 window.addEventListener('pageshow',syncTick);
 setInterval(syncTick,4000);
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 if(localStateCorrupt&&syncClient&&syncClient.config()&&mode!=='prova')syncClient.setMeta({...syncClient.meta(),sha:null,pending:false,conflict:false});
 if(syncClient&&syncClient.config()&&!syncClient.meta().connectedAt)syncClient.setMeta({...syncClient.meta(),connectedAt:new Date().toISOString()});
 if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');const checkUpdate=()=>reg.update().catch(()=>{});checkUpdate();setInterval(checkUpdate,15*60*1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)toast('Aggiornamento pronto: arriverà da solo alla prossima apertura.')})})}catch(e){}});
