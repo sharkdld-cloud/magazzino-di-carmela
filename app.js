@@ -7,15 +7,15 @@ const moneyInput=c=>c===null||c===undefined?'':(c/100).toFixed(2).replace('.',',
 let mode=localStorage.getItem('magazzino-carmela-mode')||'condiviso';
 const key=()=>mode==='prova'?'magazzino-carmela-prova-v1':'magazzino-carmela-condiviso-v1';
 const histKey=()=>key()+'-annulla';
-let state=load(),view={name:'home'},selection=(()=>{try{return JSON.parse(localStorage.getItem('magazzino-carmela-bozza'))||{}}catch(e){return{}}})(),search='',busy=false,stream=null,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false;
+let loadWarning='',state=load(),view={name:'home'},selection=(()=>{try{return JSON.parse(localStorage.getItem('magazzino-carmela-bozza'))||{}}catch(e){return{}}})(),search='',busy=false,stream=null,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false;
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
 (function readSyncLink(){try{const m=location.hash.match(/sync=([A-Za-z0-9_-]+)/);if(m&&syncClient){const cfg=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))));if(cfg.owner&&cfg.repo&&cfg.token)syncClient.configure(cfg);history.replaceState(null,'',location.pathname+location.search)}}catch(e){}})();
 async function syncPull(show){
  if(!syncClient||!syncClient.config()||mode==='prova'||syncBusy)return;syncBusy=true;
  try{const r=await syncClient.pull();const m=syncClient.meta();
   if(r.status==='ok'){
-   if(m.pending&&m.sha&&r.sha!==m.sha){confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{syncClient.setMeta({...m,sha:r.sha,pending:true});await syncPush(true)},'Tieni quelli di questo telefono');const no=$('#modal-no');if(no){no.textContent='Prendi quelli dell’altro telefono';no.onclick=()=>{$('#modal-root').innerHTML='';state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();toast('Magazzino aggiornato.')}}return}
-   if(r.sha!==m.sha){state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();if(show)toast('Magazzino aggiornato.')}
+   if(m.pending&&r.sha!==m.sha){confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{syncClient.setMeta({...m,sha:r.sha,pending:true});await syncPush(true)},'Tieni quelli di questo telefono');const no=$('#modal-no');if(no){no.textContent='Prendi quelli dell’altro telefono';no.onclick=()=>{$('#modal-root').innerHTML='';localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima di prendere il magazzino dell’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();toast('Magazzino aggiornato.')}}return}
+   if(r.sha!==m.sha){localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima dell’aggiornamento dall’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();if(show)toast('Magazzino aggiornato.')}
   }else if(r.status==='empty'){await syncPush(true)}
  }catch(e){if(show)toast(e.message||'Collegamento non riuscito. I dati restano sul telefono.')}
  finally{syncBusy=false}
@@ -26,20 +26,20 @@ async function syncPush(force){
  try{const r=await syncClient.push(state);if(r.status==='conflict')await syncPull(true)}
  catch(e){syncClient.markPending()}
 }
-function queueSync(){if(mode==='prova'||!syncClient||!syncClient.config())return;syncClient.markPending();clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncPush(),700)}
+function queueSync(){if(mode==='prova'||!syncClient)return;syncClient.markPending();if(!syncClient.config())return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncPush(),700)}
 function fresh(){return L.clone(D.INITIAL)}
-function load(){try{const x=JSON.parse(localStorage.getItem(key()));if(L.validateState(x).ok)return x}catch(e){}return fresh()}
+function load(){try{const raw=localStorage.getItem(key());if(!raw)return fresh();const x=JSON.parse(raw);if(L.validateState(x).ok)return x;localStorage.setItem(key()+'-copia-non-valida',raw);loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}catch(e){try{localStorage.setItem(key()+'-copia-non-valida',localStorage.getItem(key())||'')}catch(_){}loadWarning='I dati salvati non si leggevano: ho tenuto una copia e sono ripartita dalle quantità iniziali.'}return fresh()}
 function save(){state.updatedAt=new Date().toISOString();localStorage.setItem(key(),JSON.stringify(state));window.dispatchEvent(new CustomEvent('magazzino-aggiornato',{detail:{mode,state:L.clone(state)}}));queueSync()}
 function pushHistory(label){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}h.push({label,state:L.clone(state),at:Date.now()});localStorage.setItem(histKey(),JSON.stringify(h.slice(-30)))}
 function canUndo(){try{return (JSON.parse(localStorage.getItem(histKey()))||[]).length>0}catch(e){return false}}
-function commit(next,label,message){pushHistory(label);state=next;save();lastResult=message;render()}
+function commit(next,label,message){pushHistory(label);state=next;save();lastResult=message;render();document.body.classList.add('tap-lock');setTimeout(()=>document.body.classList.remove('tap-lock'),650)}
 function undo(){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}const last=h.pop();if(!last)return;localStorage.setItem(histKey(),JSON.stringify(h));state=last.state;save();lastResult='Annullato: tutto come prima.';view={name:'home'};render();toast(lastResult)}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),3400)}
 function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 function go(v){stopCamera();view=v;search='';render();window.scrollTo({top:0,behavior:'instant'})}
 function header(title,sub=''){return `<div class="topbar"><button class="back" data-go="home" aria-label="Indietro">‹</button><div><h2>${esc(title)}</h2>${sub?`<p class="subtitle">${esc(sub)}</p>`:''}</div></div>`}
 function product(id){return state.products.find(p=>p.id===id)}
-function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
+function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||L.normName(p.group||'').includes(q)||(q.includes('welcome')&&/^PK/.test(p.internal||''))||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
 function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
 function rowSelect(p){const q=selection[p.id]||0;return `<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</div></div><div class="stepper"><button data-dec="${p.id}" aria-label="Togli uno">−</button><output>${q}</output><button data-inc="${p.id}" aria-label="Aggiungi uno">+</button></div></div>`}
 function cameraCard(action){return `<section class="card camera-card"><h3>Inquadra il codice sul retro</h3><p>Quando il codice si vede bene, tocca il tasto.</p><video id="camera" playsinline muted></video><div class="actions"><button class="primary ${action==='carica'?'green-btn':''}" id="shoot">📷 Scatta la foto</button><button class="secondary" id="phone-camera">Usa la fotocamera del telefono</button></div><p class="small" id="camera-msg"></p></section>`}
@@ -65,9 +65,10 @@ function renderHome(){
  <button class="home-btn violet" data-go="stock"><span class="ico">≡</span><span><strong>Rimanenza</strong><small>Cosa c’è in magazzino</small></span></button>
  <button class="home-btn gold" data-go="promo"><span class="ico">★</span><span><strong>Promo ${state.promoPieces||5} a ${euro(state.promoPrice||5000).replace(',00','')}</strong><small>${state.promoPieces||5} prodotti a scelta</small></span></button>
  </nav>
+ ${loadWarning?`<div class="warning">${esc(loadWarning)}</div>`:''}
  ${lastResult?`<div class="success">${esc(lastResult)}${canUndo()?'<div class="actions"><button class="secondary" id="undo">Annulla</button></div>':''}</div>`:''}
  ${installPrompt?'<button class="install" id="install">Installa app sul telefono</button>':''}
- <p class="small center mt">${mode==='prova'?'Stai usando la copia di prova.':(syncClient&&syncClient.config()?'Telefoni collegati: magazzino condiviso.':'Magazzino condiviso: collegamento tra telefoni da attivare.')} <button class="secondary" id="mode-toggle" style="width:auto;padding:8px 13px;min-height:38px">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button></p>`;
+`;
  bindCommon();
 }
 function renderFlow(){
@@ -88,24 +89,24 @@ function renderSingle(){
  <p><strong>${isLoad?'Quanti ne sono arrivati?':'Quanti ne hai venduti?'}</strong></p>
  <div class="stepper big-stepper"><button id="q-dec">−</button><output id="q-out">${qty}</output><button id="q-inc">+</button></div>
  ${isLoad&&p.sale===null?`<label class="field" for="sale-price">A quanto lo vendi?</label><input class="field" id="sale-price" inputmode="decimal" placeholder="Esempio 11,00">`:''}
- ${!isLoad?`<label class="field" for="sale-price">Quanto hai incassato?</label><input class="field" id="sale-price" inputmode="decimal" value="${moneyInput((p.sale||0)*qty)}"><p class="small">Cambia il totale se è un’offerta.</p>`:''}
+ ${!isLoad?`<label class="field" for="sale-price">Quanto hai incassato?</label><input class="field" id="sale-price" inputmode="decimal" value="${moneyInput(view.manualTotal!==undefined?view.manualTotal:(p.sale||0)*qty)}"><p class="small">Cambia il totale se è un’offerta.</p>`:''}
  <div id="form-error" class="error"></div><div id="form-warning"></div>
  <div class="actions"><button class="primary ${isLoad?'green-btn':''}" id="confirm-single">${isLoad?`Aggiungi ${qty} al magazzino`:`Segna ${qty} vendut${qty===1?'o':'i'}`}</button><button class="secondary" data-go="${view.action}">Indietro</button></div></section>`;
  bindCommon();
- const setQty=n=>{view.qty=Math.max(1,Math.min(max,n));render()};
+ const setQty=n=>{const pe=$('#sale-price');if(pe&&!isLoad){const m=L.parseMoney(pe.value);if(m.ok)view.manualTotal=m.cents}view.qty=Math.max(1,Math.min(max,n));render()};
  $('#q-dec').onclick=()=>setQty(qty-1);$('#q-inc').onclick=()=>setQty(qty+1);
  $('#confirm-single').onclick=()=>{
   if(busy)return;busy=true;
   try{
    if(isLoad){
-    const priceEl=$('#sale-price');const r=L.applyLoad(state,p.id,qty,priceEl?priceEl.value:undefined);
-    if(!r.ok)return formError(r.error);
-    commit(r.state,'Carico '+p.name,`Fatto. ${p.name}: ora ce ne sono ${r.product.qty}.`);view={name:'home'};render();
+    const priceEl=$('#sale-price');
+    const doLoad=allowZero=>{const r=L.applyLoad(state,p.id,qty,priceEl?priceEl.value:undefined,{allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>doLoad(true));return formError(r.error)}commit(r.state,'Carico '+p.name,`Fatto. ${p.name}: ora ce ne sono ${r.product.qty}.`);view={name:'home'};render()};
+    doLoad(false);
    }else{
     const m=L.parseMoney($('#sale-price').value);if(!m.ok)return formError(m.error);
     const doSale=allowZero=>{const r=L.applySale(state,{[p.id]:qty},m.cents,{allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','Lo stai regalando?',()=>doSale(true));return formError(r.error)}commit(r.state,'Vendita '+p.name,`Vendita segnata. Incassato ${euro(m.cents)}.${r.finished.length?` ${r.finished.join(', ')} è finito.`:''}`);view={name:'home'};render()};
     if(m.warning)return confirmModal('Controlla il prezzo',`${m.warning} Totale: ${euro(m.cents)}.`,()=>doSale(false));
-    if(m.cents<p.cost*qty)return confirmModal('Attenzione',`Incassi ${euro(m.cents)}, ma ${qty===1?'il prodotto costa':'i prodotti costano'} ${euro(p.cost*qty)}. Confermi lo stesso?`,()=>doSale(false));
+    if(m.cents>0&&m.cents<p.cost*qty)return confirmModal('Attenzione',`Incassi ${euro(m.cents)}, ma ${qty===1?'il prodotto costa':'i prodotti costano'} ${euro(p.cost*qty)}. Confermi lo stesso?`,()=>doSale(false));
     doSale(false);
    }
   }finally{busy=false}
@@ -125,7 +126,7 @@ function renderMulti(promo){saveDraft();
  ${missingPrice&&!promo?'<div class="warning">Uno dei prodotti non ha un prezzo pronto: scrivi tu il totale vero.</div>':''}
  <div class="sticky-bar"><div class="summary"><span>${pieces} ${pieces===1?'pezzo scelto':'pezzi scelti'}</span>${promo?`<span>Totale ${euro(promoPrice)}</span>`:`<label>Totale € <input id="multi-total" inputmode="decimal" value="${moneyInput(total)}"></label>`}</div>
  <div id="form-error" class="error"></div>
- <button class="primary ${promo?'gold-btn':''}" id="confirm-multi" ${promo&&pieces!==promoPieces?'disabled':''}>${promo?(pieces<promoPieces?`Scegli ancora ${promoPieces-pieces} ${promoPieces-pieces===1?'prodotto':'prodotti'}`:`✓ Conferma Promo: scala ${promoPieces} pezzi`):`✓ Conferma: scala ${pieces} ${pieces===1?'pezzo':'pezzi'}`}</button></div>`;
+ <button class="primary ${promo?'gold-btn':''}" id="confirm-multi" ${(promo&&pieces!==promoPieces)||(!promo&&pieces===0)?'disabled':''}>${promo?(pieces<promoPieces?`Scegli ancora ${promoPieces-pieces} ${promoPieces-pieces===1?'prodotto':'prodotti'}`:`✓ Conferma Promo: scala ${promoPieces} pezzi`):`✓ Conferma: scala ${pieces} ${pieces===1?'pezzo':'pezzi'}`}</button></div>`;
  bindCommon();bindSearch();
  document.querySelectorAll('[data-inc]').forEach(b=>b.onclick=()=>{const p=product(b.dataset.inc),q=selection[p.id]||0;if(promo&&pieces>=promoPieces)return toast(`Per la Promo sono ${promoPieces} prodotti.`);if(q>=p.qty)return toast(`Ce ne sono solo ${p.qty}.`);selection[p.id]=q+1;render()});
  document.querySelectorAll('[data-dec]').forEach(b=>b.onclick=()=>{const id=b.dataset.dec;selection[id]=Math.max(0,(selection[id]||0)-1);if(!selection[id])delete selection[id];render()});
@@ -136,7 +137,7 @@ function renderMulti(promo){saveDraft();
    let cents=promoPrice;
    if(!promo){const m=L.parseMoney(totalEl.value);if(!m.ok)return formError(m.error);cents=m.cents;if(m.warning)return confirmModal('Controlla il prezzo',`${m.warning} Totale: ${euro(cents)}.`,()=>finishMulti(promo,cents,false));}
    const v=L.validateSelection(state,selection,promo?promoPieces:undefined);if(!v.ok)return formError(v.error);
-   if(cents<v.cost)return confirmModal('Attenzione',`Incassi ${euro(cents)}, ma i prodotti costano ${euro(v.cost)}. Perdi ${euro(v.cost-cents)}. Confermi lo stesso?`,()=>finishMulti(promo,cents,false));
+   if(cents>0&&cents<v.cost)return confirmModal('Attenzione',`Incassi ${euro(cents)}, ma i prodotti costano ${euro(v.cost)}. Perdi ${euro(v.cost-cents)}. Confermi lo stesso?`,()=>finishMulti(promo,cents,false));
    finishMulti(promo,cents,false);
   }finally{busy=false}
  };
@@ -151,9 +152,9 @@ function renderStock(){
  const t=L.totals(state),list=filtered(state.products.filter(p=>p.qty>0));
  app.innerHTML=`${header('Rimanenza','Cosa c’è in magazzino')}
  <input class="search" id="search" placeholder="Cerca un prodotto" value="${esc(search)}" autocomplete="off">
- <div class="list">${list.map(p=>`<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.internal?esc(p.internal):''}</div></div><span class="qty-badge">${p.qty} ${p.qty===1?'pezzo':'pezzi'}</span><button class="secondary" style="width:auto;padding:9px 13px;min-height:42px" data-edit="${p.id}">Modifica</button></div>`).join('')||'<p class="small">Nessun prodotto trovato.</p>'}</div>
+ <div class="list">${list.map(p=>`<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.internal?esc(p.internal):''}</div></div><span class="qty-badge">${p.qty} ${p.qty===1?'pezzo':'pezzi'}</span><button class="secondary" style="width:auto;padding:9px 13px;min-height:44px" data-edit="${p.id}">Modifica</button></div>`).join('')||'<p class="small">Nessun prodotto trovato.</p>'}</div>
  <section class="card"><h3>Modifica magazzino</h3><p class="small">Correggi quantità e prezzi senza segnare un carico o una vendita. Le vendite già fatte non cambiano.</p><div class="actions"><button class="secondary" data-go="new">Aggiungi prodotto</button><button class="secondary" id="edit-promo">Modifica Promo</button></div>
- <details class="mt"><summary><strong>Tutti i prodotti</strong></summary><div class="list">${state.products.map(p=>`<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino</div></div><button class="secondary" style="width:auto;padding:9px 13px;min-height:42px" data-edit="${p.id}">Modifica</button></div>`).join('')}</div></details></section>
+ <details class="mt"><summary><strong>Tutti i prodotti</strong></summary><div class="list">${state.products.map(p=>`<div class="row"><div class="row-main"><div class="row-name">${esc(p.name)}</div><div class="row-sub">${p.qty} in magazzino</div></div><button class="secondary" style="width:auto;padding:9px 13px;min-height:44px" data-edit="${p.id}">Modifica</button></div>`).join('')}</div></details></section>
  <section class="card"><h3>Conti</h3><div class="accounts">
  <div class="account"><span>Pezzi rimasti</span><strong>${t.pieces}</strong></div>
  <div class="account"><span>Valore rimasto</span><strong>${euro(t.costValue)}</strong></div>
@@ -163,10 +164,11 @@ function renderStock(){
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
  <section class="card"><h3>Copia di sicurezza</h3><p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
- <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.':'Collegamento non ancora attivo su questo telefono.'}</p><div class="actions"><button class="secondary" id="sync-config">Collega questo telefono</button></div></section>
+ <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button><button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
+ const rp=$('#restore-preventive');if(rp)rp.onclick=()=>{try{const payload=JSON.parse(localStorage.getItem(key()+'-prima-ripristino')),next=payload.state||payload;const v=L.validateState(next);if(!v.ok)throw new Error(v.error);const t=L.totals(next);confirmModal('Riprendere la copia di sicurezza?',`Contiene ${t.pieces} pezzi. I dati di adesso saranno sostituiti.`,()=>{pushHistory('Prima di riprendere la copia di sicurezza');state=next;save();lastResult=`Fatto. Copia di sicurezza ripresa: ${t.pieces} pezzi.`;view={name:'home'};render();toast(lastResult)},'Sì, riprendila')}catch(e){toast('La copia di sicurezza non si legge. Non ho cambiato niente.')}};
  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>go({name:'edit',id:b.dataset.edit}));
  $('#edit-promo').onclick=()=>{
   const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal"><h3>Modifica Promo</h3><label class="field">Quanti prodotti?</label><input class="field" id="promo-pieces" inputmode="numeric" value="${state.promoPieces||5}"><label class="field">Prezzo totale</label><input class="field" id="promo-price" inputmode="decimal" value="${moneyInput(state.promoPrice||5000)}"><div id="promo-error" class="error"></div><div class="actions"><button class="primary gold-btn" id="promo-save">Salva Promo</button><button class="secondary" id="modal-no">Annulla</button></div></div></div>`;
@@ -176,7 +178,7 @@ function renderStock(){
  $('#sync-config').onclick=()=>{
   const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal"><h3>Collega questo telefono</h3><p>Serve il codice privato preparato da Domenico. Va inserito una volta sola.</p><label class="field">Codice di collegamento</label><input class="field" id="sync-code" autocomplete="off"><div id="sync-error" class="error"></div><div class="actions"><button class="primary" id="sync-save">Collega</button><button class="secondary" id="modal-no">Annulla</button></div></div></div>`;
   $('#modal-no').onclick=()=>root.innerHTML='';
-  $('#sync-save').onclick=async()=>{try{const raw=$('#sync-code').value.trim();const cfg=JSON.parse(decodeURIComponent(escape(atob(raw.replace(/-/g,'+').replace(/_/g,'/')))));if(!cfg.owner||!cfg.repo||!cfg.token)throw new Error('Codice non giusto.');syncClient.configure(cfg);root.innerHTML='';await syncPull(true);render()}catch(e){$('#sync-error').textContent=e.message||'Codice non giusto.'}};
+  $('#sync-save').onclick=async()=>{try{const raw=$('#sync-code').value.trim();const cfg=JSON.parse(decodeURIComponent(escape(atob(raw.replace(/-/g,'+').replace(/_/g,'/')))));if(!cfg.owner||!cfg.repo||!cfg.token)throw new Error('Codice non giusto.');const apply=async()=>{syncClient.configure(cfg);root.innerHTML='';await syncPull(true);render()};if(syncClient.config())confirmModal('Cambiare collegamento?','Questo telefono userà il nuovo codice. I dati di adesso non saranno cancellati senza chiedertelo.',apply,'Sì, cambia collegamento');else await apply()}catch(e){$('#sync-error').textContent=e.message||'Codice non giusto.'}};
  };
  $('#reset').onclick=()=>confirmModal('Ricominciare da capo?','Le vendite e i carichi registrati saranno cancellati e tornerai a 45 pezzi.',()=>confirmModal('Sei sicura?','Questa è l’ultima conferma. Prima salvo una copia di sicurezza sul telefono.',()=>{
    localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
@@ -214,8 +216,8 @@ function renderNew(){
  bindCommon();
  $('#save-new').onclick=()=>{
   const input={name:$('#new-name').value,cost:$('#new-cost').value,sale:$('#new-sale').value,qty:$('#new-qty').value,code};
-  const saveNew=allowZero=>{const r=L.addProduct(state,{...input,allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>saveNew(true));return formError(r.error)}view={name:'home'};commit(r.state,'Prodotto nuovo '+r.product.name,`Prodotto aggiunto: ${r.product.name}, ${r.product.qty} pezzi.`)};
-  saveNew(false);
+  const saveNew=(allowZero,allowLarge)=>{const r=L.addProduct(state,{...input,allowZero,allowLarge});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>saveNew(true,allowLarge));if(r.needsLargeConfirm)return confirmModal('Controlla la quantità',r.error,()=>saveNew(allowZero,true));return formError(r.error)}view={name:'home'};commit(r.state,'Prodotto nuovo '+r.product.name,`Prodotto aggiunto: ${r.product.name}, ${r.product.qty} pezzi.`)};
+  saveNew(false,false);
  };
 }
 function renderUnknown(){
@@ -231,9 +233,8 @@ function renderLink(){
  <div class="list">${list.map(p=>`<div class="row"><button class="row-main" data-link="${p.id}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty} in magazzino${p.internal?` · ${esc(p.internal)}`:''}</span></button></div>`).join('')}</div>`;
  bindCommon();bindSearch();
  document.querySelectorAll('[data-link]').forEach(b=>b.onclick=()=>{
-  const r=L.linkCode(state,b.dataset.link,view.code);if(!r.ok)return toast(r.error);
-  pushHistory('Collegamento codice');state=r.state;save();toast('Codice collegato a '+r.product.name+'.');
-  go({name:'single',id:r.product.id,action:view.action,qty:1});
+  const doLink=replace=>{const r=L.linkCode(state,b.dataset.link,view.code,replace);if(!r.ok){if(r.needsReplaceConfirm)return confirmModal('Sostituire il codice?',r.error,()=>doLink(true),'Sì, sostituisci');return toast(r.error)}pushHistory('Collegamento codice');state=r.state;save();toast('Codice collegato a '+r.product.name+'.');go({name:'single',id:r.product.id,action:view.action,qty:1})};
+  doLink(false);
  });
 }
 function renderEdit(){
@@ -251,8 +252,8 @@ function renderEdit(){
  $('#save-edit').onclick=()=>{
   const input={name:$('#edit-name').value,qty:$('#edit-qty').value,cost:$('#edit-cost').value,sale:$('#edit-sale').value,code:$('#edit-code').value};
   confirmModal('Salvare le modifiche?',`${input.name}: ${input.qty} pezzi. Non sarà segnato come carico o vendita.`,()=>{
-   const r=L.updateProduct(state,p.id,input);if(!r.ok)return formError(r.error);
-   view={name:'home'};commit(r.state,'Modifica '+r.product.name,`Modifiche salvate: ${r.product.name}, ${r.product.qty} pezzi.`);
+   const doEdit=allowZero=>{const r=L.updateProduct(state,p.id,{...input,allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>doEdit(true));return formError(r.error)}view={name:'home'};commit(r.state,'Modifica '+r.product.name,`Modifiche salvate: ${r.product.name}, ${r.product.qty} pezzi.`)};
+   doEdit(false);
   },'Sì, salva');
  };
  $('#remove-product').onclick=()=>confirmModal('Togliere questo prodotto?',`${p.name} sarà tolto dal magazzino condiviso. Potrai annullare subito dopo.`,()=>{
@@ -323,8 +324,8 @@ function bindCommon(){
   if(d==='home')go({name:'home'});
   else if(d==='carica'||d==='venduto')go({name:'flow',action:d});
   else if(d==='stock')go({name:'stock'});
-  else if(d==='promo'){selection={};go({name:'promo'})}
-  else if(d==='multi'){selection={};go({name:'multi'})}
+  else if(d==='promo'){go({name:'promo'})}
+  else if(d==='multi'){go({name:'multi'})}
   else if(d==='new')go({name:'new'});
  });
  document.querySelectorAll('[data-single]').forEach(b=>b.onclick=()=>go({name:'single',id:b.dataset.single,action:b.dataset.action,qty:1}));
@@ -333,10 +334,10 @@ function bindCommon(){
  const mt=$('#mode-toggle');if(mt)mt.onclick=()=>{mode=mode==='prova'?'condiviso':'prova';localStorage.setItem('magazzino-carmela-mode',mode);state=load();lastResult=mode==='prova'?'Modalità prova attiva: il magazzino vero non cambia.':'Sei tornata al magazzino vero.';render()};
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;if(view.name==='home')render()});
-window.addEventListener('storage',e=>{if(e.key===key()){state=load();render()}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){state=load();render();syncPull(false)}});
+window.addEventListener('storage',e=>{if(e.key===key()){state=load();if(['home','stock'].includes(view.name))render()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){state=load();if(['home','stock'].includes(view.name))render();syncPull(false)}});
 window.addEventListener('online',()=>{syncPull(false).then(()=>syncPush())});
 setInterval(()=>{if(!document.hidden&&navigator.onLine)syncPull(false)},15000);
-if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');reg.update();document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update()})}catch(e){}});
+if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');reg.update().catch(()=>{});document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{})})}catch(e){}});
 render();syncPull(false);
 })();
