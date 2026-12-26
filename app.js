@@ -550,6 +550,42 @@ setInterval(syncTick,4000);
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 if(localStateCorrupt&&syncClient&&syncClient.config()&&mode!=='prova')syncClient.setMeta({...syncClient.meta(),sha:null,pending:false,conflict:false});
 if(syncClient&&syncClient.config()&&!syncClient.meta().connectedAt)syncClient.setMeta({...syncClient.meta(),connectedAt:new Date().toISOString()});
-if('serviceWorker' in navigator)window.addEventListener('load',async()=>{try{const reg=await navigator.serviceWorker.register('sw.js');const checkUpdate=()=>reg.update().catch(()=>{});checkUpdate();setInterval(checkUpdate,15*60*1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)toast('Aggiornamento pronto: arriverà da solo alla prossima apertura.')})})}catch(e){}});
+if('serviceWorker' in navigator){
+ const hadController=!!navigator.serviceWorker.controller;
+ let updateReloadPending=false,updateReloadTimer=null;
+ const updateReloadSafe=()=>['home','stock'].includes(view.name)&&!busy&&!stream&&!autoScanner&&!document.querySelector('#modal-root .modal-back')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement&&document.activeElement.tagName);
+ const reloadForUpdate=()=>{
+  if(!updateReloadPending)return;
+  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v11')){updateReloadPending=false;return}
+  if(!updateReloadSafe()){clearTimeout(updateReloadTimer);updateReloadTimer=setTimeout(reloadForUpdate,1000);return}
+  sessionStorage.setItem('magazzino-carmela-update-reloaded-v11','1');
+  window.location.reload();
+ };
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{
+  if(!hadController)return;
+  updateReloadPending=true;
+  toast('Aggiornamento in corso…');
+  setTimeout(reloadForUpdate,250);
+ });
+ window.addEventListener('load',async()=>{
+  try{
+   const reg=await navigator.serviceWorker.register('sw.js?v=11',{updateViaCache:'none'});
+   const activateWaiting=()=>{if(reg.waiting)reg.waiting.postMessage({type:'SKIP_WAITING'})};
+   const checkUpdate=()=>reg.update().then(activateWaiting).catch(()=>{});
+   activateWaiting();checkUpdate();
+   setInterval(checkUpdate,5*60*1000);
+   document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate()});
+   window.addEventListener('focus',checkUpdate);
+   window.addEventListener('pageshow',checkUpdate);
+   window.addEventListener('online',checkUpdate);
+   reg.addEventListener('updatefound',()=>{
+    const worker=reg.installing;if(!worker)return;
+    worker.addEventListener('statechange',()=>{
+     if(worker.state==='installed'&&navigator.serviceWorker.controller)worker.postMessage({type:'SKIP_WAITING'});
+    });
+   });
+  }catch(e){}
+ });
+}
 render();syncPull(false);
 })();
