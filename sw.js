@@ -1,5 +1,5 @@
-const CACHE='magazzino-di-carmela-v12-20261226';
-const ASSETS=['./','index.html','styles.css?v=12','data.js?v=12','logic.js?v=12','zxing.min.js?v=12','sync.js?v=12','qr.js?v=12','scanner.js?v=12','app.js?v=12','manifest.webmanifest','icons/icon-192.png?v=12','icons/icon-512.png?v=12','icons/icon-maskable-512.png?v=12'];
+const CACHE='magazzino-di-carmela-v13-20261226';
+const ASSETS=['./','index.html','styles.css?v=13','data.js?v=13','logic.js?v=13','zxing.min.js?v=13','sync.js?v=13','qr.js?v=13','scanner.js?v=13','app.js?v=13','manifest.webmanifest','icons/icon-192.png?v=13','icons/icon-512.png?v=13','icons/icon-maskable-512.png?v=13'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>Promise.all(ASSETS.map(async asset=>{
   const response=await fetch(asset,{cache:'no-store'});

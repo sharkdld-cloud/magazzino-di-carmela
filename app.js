@@ -7,7 +7,7 @@ const moneyInput=c=>c===null||c===undefined?'':(c/100).toFixed(2).replace('.',',
 let mode=localStorage.getItem('magazzino-carmela-mode')||'condiviso';
 const key=()=>mode==='prova'?'magazzino-carmela-prova-v1':'magazzino-carmela-condiviso-v1';
 const histKey=()=>key()+'-annulla';
-let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selection={},search='',busy=false,stream=null,autoScanner=null,cameraSession=0,barcodeDetector=null,detectorUnavailable=false,installPrompt=window.__magazzinoInstallPrompt||null,lastResult='',syncTimer=null,syncBusy=false,syncAgain=false,localRevision=0,conflictPromptSha='',syncStatusText='',nextSyncAt=0,remoteChangedWhileEditing=false;
+let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selection={},search='',busy=false,stream=null,autoScanner=null,cameraSession=0,barcodeDetector=null,detectorUnavailable=false,installPrompt=window.__magazzinoInstallPrompt||null,lastResult='',syncTimer=null,syncBusy=false,syncAgain=false,localRevision=0,conflictPromptSha='',syncStatusText='',nextSyncAt=0,remoteChangedWhileEditing=false,photoFile=null,photoUrl='';
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
 // Il codice privato non viaggia mai in un link: Domenico lo incolla una volta su ogni telefono.
 function setSyncStatus(text){
@@ -20,7 +20,7 @@ function refreshAfterSync(){
  const scrollY=window.scrollY,searchEl=$('#search'),hadFocus=searchEl&&document.activeElement===searchEl,pos=hadFocus?searchEl.selectionStart:null;
  const singlePrice=$('#sale-price')?$('#sale-price').value:null,multiTotal=$('#multi-total')?$('#multi-total').value:null;
  if(view.name==='flow')updateFlowList();
- else if(['home','stock','multi','promo','single'].includes(view.name))render();
+ else if(['home','stock','multi','promo','single','carica','review'].includes(view.name))render();
  else return;
  if(singlePrice!==null&&$('#sale-price'))$('#sale-price').value=singlePrice;
  if(multiTotal!==null&&$('#multi-total'))$('#multi-total').value=multiTotal;
@@ -134,8 +134,22 @@ function commit(next,label,message){pushHistory(label);state=next;save();lastRes
 function undo(){let h=[];try{h=JSON.parse(localStorage.getItem(histKey()))||[]}catch(e){}const last=h.pop();if(!last)return;localStorage.setItem(histKey(),JSON.stringify(h));state=last.state;save();lastResult='Annullato: tutto come prima.';view={name:'home'};render();toast(lastResult)}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),3400)}
 function stopCamera(){cameraSession++;if(autoScanner){autoScanner.stop();autoScanner=null}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
-function go(v){stopCamera();view=v;search='';render();window.scrollTo({top:0,behavior:'instant'})}
+function clearPhoto(){photoFile=null;if(photoUrl){URL.revokeObjectURL(photoUrl);photoUrl=''}}
+function go(v){stopCamera();if(view.name==='photo'&&v.name!=='photo')clearPhoto();view=v;search='';render();window.scrollTo({top:0,behavior:'instant'})}
 function header(title,sub=''){return `<div class="topbar"><button class="back" data-go="home" aria-label="Indietro">‹</button><div><h2>${esc(title)}</h2>${sub?`<p class="subtitle">${esc(sub)}</p>`:''}</div></div>`}
+
+const ICONS={
+ plus:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+ tag:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8" cy="8" r="1.6"/></svg>',
+ box:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>',
+ star:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.2 4.7L19.5 9.5l-3.8 3.6 1 5.1-4.7-2.5-4.7 2.5 1-5.1L4.5 9.5l5.3-.8z"/></svg>',
+ barcode:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M9 5v14M12 5v14M16 5v14M19 5v14"/></svg>',
+ image:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="M5 17l5-4 3 2.5L16.5 12 20 15"/></svg>',
+ receipt:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-2-1.4L14 21l-2-1.4L10 21l-2-1.4L6 21z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+ list:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="5" cy="6" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="5" cy="18" r="1"/></svg>',
+ send:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12L20 4l-5 16-3.5-6.5z"/><path d="M11.5 13.5L20 4"/></svg>'
+};
+function ico(name){return `<span class="ico" aria-hidden="true">${ICONS[name]||''}</span>`}
 function product(id){return state.products.find(p=>p.id===id)}
 function filtered(list){const q=L.normName(search),c=L.normCode(search);return list.filter(p=>!q||L.normName(p.name).includes(q)||L.normName(p.group||'').includes(q)||(q.includes('welcome')&&/^PK/.test(p.internal||''))||(c&&(L.normCode(p.internal).includes(c)||L.normCode(p.ean).includes(c))))}
 function rowSingle(p,action){return `<div class="row"><button class="row-main" data-single="${p.id}" data-action="${action}"><span class="row-name">${esc(p.name)}</span><span class="row-sub">${p.qty?`${p.qty} ${p.qty===1?'pezzo':'pezzi'} in magazzino`:'Non è ancora in magazzino'}${p.internal?` · ${esc(p.internal)}`:''}</span></button><span class="qty-badge">${p.qty}</span></div>`}
@@ -144,6 +158,9 @@ function cameraCard(action){return `<section class="card camera-card ${action}">
 function render(){
  stopCamera();document.body.classList.toggle('home-view',view.name==='home');
  if(view.name==='home')return renderHome();
+ if(view.name==='carica')return renderCarica();
+ if(view.name==='photo')return renderPhoto();
+ if(view.name==='review')return renderReview();
  if(view.name==='flow')return renderFlow();
  if(view.name==='single')return renderSingle();
  if(view.name==='multi')return renderMulti(false);
@@ -159,13 +176,116 @@ function renderHome(){
  const homeNotice=loadWarning?`<div class="warning home-notice"><span>${esc(loadWarning)}</span></div>`:lastResult?`<div class="success home-notice"><span>${esc(lastResult)}</span>${canUndo()?'<button class="secondary" id="undo">Annulla</button>':''}</div>`:installPrompt?'<button class="install home-notice" id="install">Installa app sul telefono</button>':'';
  app.innerHTML=`<div class="home-screen"><section class="hero">${mode==='prova'?'<p class="mode-badge">Modalità prova</p>':''}<h1 class="home-title" aria-label="Magazzino Carmela"><span class="title-kicker">Magazzino</span><span class="title-ornament" aria-hidden="true"><i></i></span><span class="title-name">Carmela</span></h1><p>${t.pieces} pezzi in magazzino</p><p class="small sync-slot" id="sync-status" aria-live="polite">${esc(syncStatusText)}</p></section>
  <nav class="home-actions">
- <button class="home-btn green" data-go="carica"><span class="ico">+</span><span><strong>Carica</strong><small>È arrivato qualcosa</small></span></button>
- <button class="home-btn rose" data-go="venduto"><span class="ico">€</span><span><strong>Venduto</strong><small>Segna una vendita</small></span></button>
- <button class="home-btn violet" data-go="stock"><span class="ico">≡</span><span><strong>Rimanenza</strong><small>Cosa c’è in magazzino</small></span></button>
- <button class="home-btn gold" data-go="promo"><span class="ico">★</span><span><strong>Promo ${state.promoPieces||5} a ${euro(state.promoPrice||5000).replace(',00','')}</strong><small>${state.promoPieces||5} prodotti a scelta</small></span></button>
+ <button class="home-btn green" data-go="carica">${ico('plus')}<span><strong>Carica</strong><small>È arrivato qualcosa</small></span></button>
+ <button class="home-btn rose" data-go="venduto">${ico('tag')}<span><strong>Venduto</strong><small>Segna una vendita</small></span></button>
+ <button class="home-btn violet" data-go="stock">${ico('box')}<span><strong>Rimanenza</strong><small>Cosa c’è in magazzino</small></span></button>
+ <button class="home-btn gold" data-go="promo">${ico('star')}<span><strong>Promo ${state.promoPieces||5} a ${euro(state.promoPrice||5000).replace(',00','')}</strong><small>${state.promoPieces||5} prodotti a scelta</small></span></button>
  </nav>
  <div class="home-notice-slot">${homeNotice}</div></div>`;
  bindCommon();
+}
+
+function renderCarica(){
+ app.innerHTML=`${header('Carica','Come vuoi aggiungere i prodotti?')}
+ <nav class="choice-grid">
+  <button class="choice-card green-soft" id="choice-code">${ico('barcode')}<strong>Inquadra codice</strong><small>Un prodotto alla volta</small></button>
+  <button class="choice-card rose-soft" id="choice-photo-products">${ico('image')}<strong>Foto prodotti</strong><small>Tanti prodotti insieme</small></button>
+  <button class="choice-card violet-soft" id="choice-photo-invoice">${ico('receipt')}<strong>Foto fattura</strong><small>Dopo l’acquisto</small></button>
+  <button class="choice-card gold-soft" id="choice-list">${ico('list')}<strong>Scegli elenco</strong><small>Cerca il prodotto</small></button>
+ </nav>
+ <section class="card compact-card"><h3>Hai già il codice di carico?</h3><p class="small">Incollalo qui e controlla l’elenco prima di confermare.</p>
+ <textarea class="field code-field" id="load-code" rows="3" placeholder="Incolla codice o link di carico" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+ <div id="form-error" class="error"></div>
+ <div class="actions"><button class="primary green-btn" id="open-load-code">Controlla carico</button></div></section>`;
+ bindCommon();
+ $('#choice-code').onclick=()=>go({name:'flow',action:'carica'});
+ $('#choice-list').onclick=()=>go({name:'flow',action:'carica',listOnly:true});
+ $('#choice-photo-products').onclick=()=>go({name:'photo',kind:'prodotti'});
+ $('#choice-photo-invoice').onclick=()=>go({name:'photo',kind:'fattura'});
+ $('#open-load-code').onclick=()=>openLoadCode($('#load-code').value);
+}
+function openLoadCode(text){
+ const r=L.parseLoadPayload(text,state);
+ if(!r.ok)return formError(r.error);
+ go({name:'review',kind:r.kind,rows:r.rows.map(x=>({...x})),dubbi:r.dubbi});
+}
+function photoInstructions(kind){
+ return kind==='fattura'
+  ?'Fotografa tutta la pagina, dritta e leggibile. Lascia visibili prodotti, quantità e prezzi. Puoi coprire i dati che non servono.'
+  :'Metti i prodotti in fila, etichette davanti, senza coprirsi. Foto vicina e con buona luce.';
+}
+function shareText(kind){
+ return kind==='fattura'
+  ?'Foto fattura per il magazzino. Leggi solo prodotti, quantità e costi. Se non si legge bene, chiedimi una foto nuova: non indovinare. Poi preparami il codice di carico da controllare nell’app.'
+  :'Foto prodotti per il magazzino. Conta i prodotti e le quantità. Se non si vede bene, chiedimi una foto nuova: non indovinare. Poi preparami il codice di carico da controllare nell’app.';
+}
+function renderPhoto(){
+ const kind=view.kind==='fattura'?'fattura':'prodotti';
+ const title=kind==='fattura'?'Foto fattura':'Foto prodotti';
+ app.innerHTML=`${header(title,'Un passaggio alla volta')}
+ <section class="card photo-card">
+  <p class="photo-help">${photoInstructions(kind)}</p>
+  ${photoUrl?`<img class="photo-preview" src="${photoUrl}" alt="Foto scelta">`:`<div class="photo-empty">${ico(kind==='fattura'?'receipt':'image')}<span>Nessuna foto scelta</span></div>`}
+  <div class="two photo-actions">
+   <button class="primary green-btn" id="photo-shoot">Scatta foto</button>
+   <button class="secondary" id="photo-choose">Scegli foto</button>
+  </div>
+  ${photoFile?`<div class="actions"><button class="primary" id="photo-share">${ico('send')} Invia al Muse di Carmela</button>
+  <button class="secondary" id="photo-save">Salva foto sul telefono</button>
+  <p class="small">Dopo l’invio, il Muse prepara un codice di carico. Tornando qui lo incolli in <strong>Carica</strong> e controlli l’elenco prima di confermare. La foto non resta salvata nell’app.</p></div>`:''}
+  <div id="photo-msg" class="small" aria-live="polite"></div>
+  <div class="actions"><button class="secondary" data-go="carica">Indietro</button></div>
+ </section>`;
+ bindCommon();
+ $('#photo-shoot').onclick=()=>{$('#photo-camera-file').dataset.kind=kind;$('#photo-camera-file').click()};
+ $('#photo-choose').onclick=()=>{$('#photo-file').dataset.kind=kind;$('#photo-file').click()};
+ const share=$('#photo-share');
+ if(share)share.onclick=async()=>{
+  const msg=$('#photo-msg'),text=shareText(kind);
+  try{
+   if(navigator.canShare&&navigator.share&&navigator.canShare({files:[photoFile]})){
+    await navigator.share({files:[photoFile],title:kind==='fattura'?'Foto fattura':'Foto prodotti',text});
+    msg.textContent='Foto inviata. Quando il Muse ti dà il codice di carico, incollalo in Carica.';
+   }else if(navigator.share){
+    await navigator.share({title:kind==='fattura'?'Foto fattura':'Foto prodotti',text});
+    msg.textContent='Ora manda anche la foto nella chat Magazzino Carmela.';
+   }else throw new Error('share-unavailable');
+  }catch(e){
+   if(e&&e.name==='AbortError'){msg.textContent='Invio annullato. La foto è ancora qui.';return}
+   msg.textContent='Condivisione non disponibile: tocca “Salva foto sul telefono”, poi mandala nella chat Magazzino Carmela.';
+  }
+ };
+ const save=$('#photo-save');
+ if(save)save.onclick=()=>{
+  const a=document.createElement('a');a.href=photoUrl;a.download=photoFile.name||'foto-magazzino.jpg';a.click();
+  $('#photo-msg').textContent='Foto salvata: mandala nella chat Magazzino Carmela.';
+ };
+}
+function renderReview(){
+ const rows=view.rows||[],dubbi=view.dubbi||[];
+ const pieces=rows.reduce((a,r)=>a+r.qty,0),spesa=rows.reduce((a,r)=>a+r.spesa,0),base=L.totals(state).pieces;
+ app.innerHTML=`${header('Controlla carico',view.kind==='fattura'?'Dalla foto della fattura':'Dalla foto dei prodotti')}
+ <section class="card compact-card"><p class="review-total"><strong>${base} → ${base+pieces} pezzi</strong><span>${pieces} da aggiungere · spesa ${euro(spesa)}</span></p>
+ <p class="small">Controlla ogni riga. Niente entra in magazzino finché non tocchi Conferma carico.</p></section>
+ <div class="list">${rows.map((r,i)=>`<div class="row review-row"><div class="row-main"><div class="row-name">${esc(r.name)}</div><div class="row-sub">Spesa ${euro(r.spesa)}${r.saleMissing?' · prezzo di vendita da decidere':''}</div></div><div class="stepper"><button data-review-dec="${i}" aria-label="Togli uno">−</button><output>${r.qty}</output><button data-review-inc="${i}" aria-label="Aggiungi uno">+</button></div></div>`).join('')||'<p class="small">Nessun prodotto pronto da caricare.</p>'}</div>
+ ${dubbi.length?`<section class="card doubt-card"><h3>Da chiarire</h3>${dubbi.map(d=>`<div class="doubt-row"><strong>${esc(d.name)}${d.qty?` · ${d.qty}`:''}</strong><span>${esc(d.reason)}</span></div>`).join('')}<p class="small">Queste righe non vengono caricate.</p></section>`:''}
+ <div id="form-error" class="error"></div>
+ <div class="sticky-bar"><div class="summary"><span>${pieces} pezzi</span><span>${euro(spesa)}</span></div>
+ <button class="primary green-btn" id="confirm-review" ${pieces?'':'disabled'}>Conferma carico</button>
+ <button class="secondary" id="cancel-review" style="margin-top:8px">Annulla</button></div>`;
+ bindCommon();
+ document.querySelectorAll('[data-review-inc]').forEach(b=>b.onclick=()=>{const r=rows[Number(b.dataset.reviewInc)];if(r.qty>=999)return toast('Quantità troppo grande: controllala.');const unit=Math.round(r.spesa/r.qty);r.qty++;r.spesa+=unit;render()});
+ document.querySelectorAll('[data-review-dec]').forEach(b=>b.onclick=()=>{const r=rows[Number(b.dataset.reviewDec)];const unit=Math.round(r.spesa/r.qty);r.qty--;r.spesa-=unit;if(r.qty<=0)rows.splice(Number(b.dataset.reviewDec),1);render()});
+ $('#cancel-review').onclick=()=>go({name:'carica'});
+ $('#confirm-review').onclick=()=>{
+  if(busy)return;busy=true;
+  try{
+   const r=L.applyLoadBatch(state,rows);
+   if(!r.ok)return formError(r.error);
+   view={name:'home'};
+   commit(r.state,'Carico da foto',`Fatto. Caricati ${r.pieces} pezzi. Ora sono ${L.totals(r.state).pieces} in magazzino.`);
+  }finally{busy=false}
+ };
 }
 function bindSingleRows(){document.querySelectorAll('[data-single]').forEach(b=>b.onclick=()=>go({name:'single',id:b.dataset.single,action:b.dataset.action,qty:1}))}
 function updateFlowList(){
@@ -177,13 +297,13 @@ function updateFlowList(){
 }
 function renderFlow(){
  const action=view.action,isLoad=action==='carica';
- app.innerHTML=`${header(isLoad?'Carica':'Venduto',isLoad?'Prodotti arrivati':'Segna una vendita')}
- ${cameraCard(action)}
+ app.innerHTML=`${header(isLoad?(view.listOnly?'Scegli elenco':'Inquadra codice'):'Venduto',isLoad?(view.listOnly?'Cerca il prodotto arrivato':'Prodotti arrivati'):'Segna una vendita')}
+ ${view.listOnly?'':cameraCard(action)}
  ${!isLoad?'<button class="secondary compact multi-link" data-go="multi">Più prodotti insieme</button>':''}
  <section class="card flow-list-card"><h3>Oppure scegli dall’elenco</h3><input class="search" id="search" placeholder="Cerca nome o codice" value="${esc(search)}" autocomplete="off">
  <div class="list" id="flow-list"></div>
  ${isLoad?'<div class="actions"><button class="secondary" data-go="new">Non lo trovi? Aggiungi prodotto nuovo</button></div>':''}</section>`;
- bindCommon();updateFlowList();bindCamera(action);bindSearch(updateFlowList);
+ bindCommon();updateFlowList();if(!view.listOnly)bindCamera(action);bindSearch(updateFlowList);
 }
 function renderSingle(){
  const p=product(view.id),isLoad=view.action==='carica';if(!p)return go({name:'home'});
@@ -379,7 +499,7 @@ function renderEdit(){
  $('#save-edit').onclick=()=>{
   const input={name:$('#edit-name').value,qty:$('#edit-qty').value,cost:$('#edit-cost').value,sale:$('#edit-sale').value,code:$('#edit-code').value};
   confirmModal('Salvare le modifiche?',`${input.name}: ${input.qty} pezzi. Non sarà segnato come carico o vendita.`,()=>{
-   if(remoteChangedWhileEditing){remoteChangedWhileEditing=false;toast('Il magazzino è cambiato dall’altro telefono: controlla i dati aggiornati e riprova.');go({name:'stock'});return}
+   if(remoteChangedWhileEditing){remoteChangedWhileEditing=false,photoFile=null,photoUrl='';toast('Il magazzino è cambiato dall’altro telefono: controlla i dati aggiornati e riprova.');go({name:'stock'});return}
    const doEdit=allowZero=>{const r=L.updateProduct(state,p.id,{...input,allowZero});if(!r.ok){if(r.needsZeroConfirm)return confirmModal('Prezzo zero','È un prodotto da regalare?',()=>doEdit(true));return formError(r.error)}view={name:'home'};commit(r.state,'Modifica '+r.product.name,`Modifiche salvate: ${r.product.name}, ${r.product.qty} pezzi.`)};
    doEdit(false);
   },'Sì, salva');
@@ -501,6 +621,16 @@ $('#camera-file').addEventListener('change',async e=>{
   await handleCode(await decodeCanvas(canvas),action);
  }catch(err){toast('Codice non letto. Riprova più da vicino oppure scegli dall’elenco.')}
 });
+
+function setPhoto(file,kind){
+ if(!file)return;
+ if(!String(file.type||'').startsWith('image/')){toast('Scegli una foto.');return}
+ if(file.size>25*1024*1024){toast('Questa foto è troppo grande.');return}
+ clearPhoto();photoFile=file;photoUrl=URL.createObjectURL(file);
+ view={name:'photo',kind:kind==='fattura'?'fattura':'prodotti'};render();
+}
+$('#photo-camera-file').addEventListener('change',e=>{const f=e.target.files[0],k=e.target.dataset.kind;e.target.value='';setPhoto(f,k)});
+$('#photo-file').addEventListener('change',e=>{const f=e.target.files[0],k=e.target.dataset.kind;e.target.value='';setPhoto(f,k)});
 $('#backup-file').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restoreCopy(f)});
 $('#qr-file').addEventListener('change',async e=>{
  const file=e.target.files[0];e.target.value='';if(!file)return;
@@ -523,7 +653,8 @@ function bindCommon(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
   const d=b.dataset.go;lastResult='';
   if(d==='home')go({name:'home'});
-  else if(d==='carica'||d==='venduto')go({name:'flow',action:d});
+  else if(d==='carica')go({name:'carica'});
+  else if(d==='venduto')go({name:'flow',action:d});
   else if(d==='stock')go({name:'stock'});
   else if(d==='promo'){go({name:'promo'})}
   else if(d==='multi'){go({name:'multi'})}
@@ -541,7 +672,7 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden){stopCamera();return}
  state=load();
  if(view.name==='flow'){updateFlowList();if(!stream)bindCamera(view.action)}
- else if(['home','stock'].includes(view.name))render();
+ else if(['home','stock','review'].includes(view.name))render();
  syncTick();
 });
 window.addEventListener('online',()=>runSync(syncClient&&syncClient.meta().pending?'push':'pull',false,true));
@@ -558,9 +689,9 @@ if('serviceWorker' in navigator){
  const updateReloadSafe=()=>['home','stock'].includes(view.name)&&!busy&&!stream&&!autoScanner&&!document.querySelector('#modal-root .modal-back')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement&&document.activeElement.tagName);
  const reloadForUpdate=()=>{
   if(!updateReloadPending)return;
-  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v12')){updateReloadPending=false;return}
+  if(sessionStorage.getItem('magazzino-carmela-update-reloaded-v13')){updateReloadPending=false;return}
   if(!updateReloadSafe()){clearTimeout(updateReloadTimer);updateReloadTimer=setTimeout(reloadForUpdate,1000);return}
-  sessionStorage.setItem('magazzino-carmela-update-reloaded-v12','1');
+  sessionStorage.setItem('magazzino-carmela-update-reloaded-v13','1');
   window.location.reload();
  };
  navigator.serviceWorker.addEventListener('controllerchange',()=>{
@@ -589,5 +720,15 @@ if('serviceWorker' in navigator){
   }catch(e){}
  });
 }
+
+(function openHashLoad(){
+ const m=location.hash.match(/carico=([A-Za-z0-9._-]+)/);
+ if(m){
+  const r=L.parseLoadPayload(m[1],state);
+  history.replaceState(null,'',location.pathname+location.search);
+  if(r.ok)view={name:'review',kind:r.kind,rows:r.rows.map(x=>({...x})),dubbi:r.dubbi};
+  else{view={name:'carica'};setTimeout(()=>toast(r.error),300)}
+ }
+})();
 render();syncPull(false);
 })();

@@ -173,6 +173,91 @@ function sameState(a,b){
  const ca=canonicalState(a),cb=canonicalState(b);
  return !!ca&&!!cb&&JSON.stringify(ca)===JSON.stringify(cb);
 }
-const api={clone,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState,canonicalState,sameState};
+
+const NON_PRODUCT=/(sconto|trasporto|spedizione|reso|totale|iva|imponibile|pagamento|acconto|saldo)/;
+function b64urlDecode(str){
+ let b=String(str).replace(/-/g,'+').replace(/_/g,'/');
+ while(b.length%4)b+='=';
+ let bin;
+ if(typeof atob!=='undefined')bin=atob(b);
+ else bin=Buffer.from(b,'base64').toString('binary');
+ const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+ return new TextDecoder().decode(bytes);
+}
+function b64urlEncode(str){
+ const bytes=new TextEncoder().encode(str);let bin='';
+ bytes.forEach(c=>bin+=String.fromCharCode(c));
+ const b=typeof btoa!=='undefined'?btoa(bin):Buffer.from(bin,'binary').toString('base64');
+ return b.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function encodeLoadPayload(payload){return 'MC13.'+b64urlEncode(JSON.stringify(payload))}
+function resolveProduct(state,key){
+ const k=String(key||'').trim();if(!k)return null;
+ return state.products.find(p=>p.id===k)||findByCode(state,k)||state.products.find(p=>normName(p.name)===normName(k))||null;
+}
+function parseLoadPayload(input,state){
+ let text=String(input||'').trim();
+ if(!text)return{ok:false,error:'Incolla il codice di carico.'};
+ if(text.length>6000)return{ok:false,error:'Questo codice è troppo lungo: non lo uso.'};
+ const link=text.match(/[#?&]carico=([A-Za-z0-9._-]+)/);if(link)text=link[1];
+ const m=text.match(/MC13\.([A-Za-z0-9_-]+)/);if(m)text=m[1];
+ let data;
+ try{data=JSON.parse(b64urlDecode(text))}catch(e){return{ok:false,error:'Questo codice di carico non si legge. Chiedi un codice nuovo.'}}
+ if(!data||typeof data!=='object'||Array.isArray(data)||data.v!==1||!['prodotti','fattura'].includes(data.k)||!Array.isArray(data.r)||data.r.length>100)return{ok:false,error:'Questo codice di carico non va bene. Chiedi un codice nuovo.'};
+ if(data.d!==undefined&&(!Array.isArray(data.d)||data.d.length>50))return{ok:false,error:'Questo codice di carico non va bene.'};
+ const rowsById=new Map(),dubbi=[];
+ const addDubbio=(name,qty,reason)=>dubbi.push({name:String(name||'Prodotto da chiarire').slice(0,120),qty:Number.isInteger(qty)?qty:0,reason:reason||'Da chiarire: non viene caricato.'});
+ for(const row of data.r){
+  if(!Array.isArray(row)||row.length<2||row.length>4)return{ok:false,error:'Una riga del carico non va bene. Chiedi un codice nuovo.'};
+  const[key,qty,costRaw,flag]=row;
+  if(typeof key!=='string'||!key.trim()||key.length>160)return{ok:false,error:'Una riga del carico non va bene.'};
+  if(!Number.isInteger(qty)||qty<1||qty>999)return{ok:false,error:'Una quantità del carico non va bene: deve essere da 1 a 999.'};
+  let cost=null;
+  if(costRaw!==undefined&&costRaw!==null&&costRaw!==''){
+   if(typeof costRaw==='number'){
+    if(!Number.isFinite(costRaw)||costRaw<0||costRaw>9999.99)return{ok:false,error:'Un costo del carico non va bene.'};
+    cost=Math.round(costRaw*100);
+   }else{
+    const pm=parseMoney(costRaw);if(!pm.ok||pm.cents>999999)return{ok:false,error:'Un costo del carico non va bene.'};cost=pm.cents;
+   }
+  }
+  if(flag!==undefined&&flag!==null&&flag!==''&&flag!=='?')return{ok:false,error:'Una riga del carico non va bene.'};
+  const cleanKey=key.trim();
+  if(flag==='?'||cleanKey.startsWith('?')){addDubbio(cleanKey.replace(/^\?\s*/,''),qty);continue}
+  if(NON_PRODUCT.test(normName(cleanKey))){addDubbio(cleanKey,qty,'Non è un prodotto: non viene caricato.');continue}
+  const prod=resolveProduct(state,cleanKey);
+  if(!prod){addDubbio(cleanKey,qty,'Non è nel catalogo: non viene caricato finché non lo chiarisci.');continue}
+  const unitCost=cost===null?prod.cost:cost;
+  const existing=rowsById.get(prod.id);
+  if(existing){existing.qty+=qty;existing.spesa+=unitCost*qty;existing.costFromPayload=existing.costFromPayload||cost!==null}
+  else rowsById.set(prod.id,{id:prod.id,name:prod.name,qty,spesa:unitCost*qty,costFromPayload:cost!==null,saleMissing:prod.sale===null});
+ }
+ for(const row of(data.d||[])){
+  if(!Array.isArray(row)||row.length<1||row.length>2||typeof row[0]!=='string'||row[0].length>160)return{ok:false,error:'Una riga da chiarire non va bene.'};
+  const q=row[1]===undefined?0:row[1];
+  if(!Number.isInteger(q)||q<0||q>999)return{ok:false,error:'Una quantità da chiarire non va bene.'};
+  addDubbio(row[0],q);
+ }
+ const rows=[...rowsById.values()];
+ const pieces=rows.reduce((a,r)=>a+r.qty,0),spesa=rows.reduce((a,r)=>a+r.spesa,0);
+ if(pieces>9999)return{ok:false,error:'Questo carico è troppo grande: controllalo.'};
+ if(!rows.length&&!dubbi.length)return{ok:false,error:'Questo codice non contiene prodotti da caricare.'};
+ return{ok:true,kind:data.k,rows,dubbi,pieces,spesa};
+}
+function applyLoadBatch(state,rows){
+ if(!Array.isArray(rows)||!rows.length)return{ok:false,error:'Nessun prodotto da caricare.'};
+ const next=clone(state);let pieces=0,spesa=0;
+ for(const row of rows){
+  const p=next.products.find(x=>x.id===row.id);
+  if(!p)return{ok:false,error:'Prodotto non trovato.'};
+  if(!Number.isInteger(row.qty)||row.qty<1||row.qty>9999)return{ok:false,error:'Quantità non giusta.'};
+  if(!Number.isInteger(row.spesa)||row.spesa<0||row.spesa>99999999)return{ok:false,error:'Spesa non giusta.'};
+  p.qty+=row.qty;pieces+=row.qty;spesa+=row.spesa;
+ }
+ next.spesoNuoviCarichi+=spesa;
+ return{ok:true,state:next,pieces,spesa};
+}
+
+const api={clone,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState,canonicalState,sameState,encodeLoadPayload,parseLoadPayload,applyLoadBatch,resolveProduct};
 root.CARMELA_LOGIC=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
