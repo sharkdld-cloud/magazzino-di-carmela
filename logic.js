@@ -145,6 +145,34 @@ function validateState(x){
  if(x.promoPrice!==undefined&&(!Number.isInteger(x.promoPrice)||x.promoPrice<1||x.promoPrice>99999999))return{ok:false,error:'Questa copia ha una Promo non giusta.'};
  return{ok:true};
 }
-const api={clone,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState};
+function canonicalState(x){
+ if(!x||typeof x!=='object')return null;
+ const products=Array.isArray(x.products)?x.products.map(p=>({
+  id:String(p.id||''),
+  name:String(p.name||'').trim().replace(/\s+/g,' '),
+  cost:p.cost,
+  detail:p.detail===undefined?null:p.detail,
+  sale:p.sale===undefined?null:p.sale,
+  qty:p.qty,
+  internal:normCode(p.internal),
+  ean:normCode(p.ean),
+  group:String(p.group||'').trim().replace(/\s+/g,' ')
+ })).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0):[];
+ return{
+  version:x.version,
+  products,
+  incassato:x.incassato||0,
+  guadagnato:x.guadagnato||0,
+  spesoNuoviCarichi:x.spesoNuoviCarichi||0,
+  valoreIniziale:x.valoreIniziale||0,
+  promoPieces:x.promoPieces===undefined?5:x.promoPieces,
+  promoPrice:x.promoPrice===undefined?5000:x.promoPrice
+ };
+}
+function sameState(a,b){
+ const ca=canonicalState(a),cb=canonicalState(b);
+ return !!ca&&!!cb&&JSON.stringify(ca)===JSON.stringify(cb);
+}
+const api={clone,normCode,normName,parseMoney,parseQty,totals,findByCode,selectionCost,validateSelection,applyLoad,applySale,addProduct,linkCode,updateProduct,removeProduct,updatePromo,validEan13,validateState,canonicalState,sameState};
 root.CARMELA_LOGIC=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

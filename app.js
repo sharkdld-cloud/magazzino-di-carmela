@@ -11,7 +11,9 @@ let loadWarning='',localStateCorrupt=false,state=load(),view={name:'home'},selec
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
 // Il codice privato non viaggia mai in un link: Domenico lo incolla una volta su ogni telefono.
 function setSyncStatus(text){
- syncStatusText=text||'';
+ const next=text||'';
+ if(next===syncStatusText){const el=$('#sync-status');if(el&&el.textContent===next&&el.hidden===!next)return}
+ syncStatusText=next;
  const el=$('#sync-status');if(el){el.textContent=syncStatusText;el.hidden=!syncStatusText}
 }
 function refreshAfterSync(){
@@ -25,22 +27,27 @@ function refreshAfterSync(){
  window.scrollTo({top:scrollY,behavior:'instant'});
  if(hadFocus){const n=$('#search');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}}
 }
-function sameWarehouse(a,b){
- const clean=x=>{const c=L.clone(x);delete c.updatedAt;return JSON.stringify(c)};
- return clean(a)===clean(b);
-}
+function sameWarehouse(a,b){return L.sameState(a,b)}
 function applyRemoteState(remote,sha){
+ // Anche con lo stesso SHA: se il contenuto è già uguale, guarisci solo i metadati senza render/loop.
+ if(sameWarehouse(state,remote)){
+  const m=syncClient.meta();
+  if(m.sha!==sha||m.pending||m.conflict||m.authError)syncClient.setMeta({...m,sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
+  conflictPromptSha='';setSyncStatus('');return false;
+ }
  localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
  pushHistory('Prima dell’aggiornamento dall’altro telefono');
- state=remote;localStorage.setItem(key(),JSON.stringify(state));
+ state=L.clone(remote);localStorage.setItem(key(),JSON.stringify(state));
+ // Segna lo SHA come visto solo dopo aver applicato davvero il contenuto remoto.
  syncClient.setMeta({...syncClient.meta(),sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
  if(['edit','new','link','unknown'].includes(view.name))remoteChangedWhileEditing=true;
  conflictPromptSha='';setSyncStatus('');refreshAfterSync();
  toast(`Magazzino aggiornato: ${L.totals(state).pieces} pezzi.`);
+ return true;
 }
 function showSyncConflict(remote,sha){
  if(conflictPromptSha===sha)return;
- if($('#modal-root').innerHTML.trim())return;
+ if($('#modal-root').innerHTML.trim()){setSyncStatus('Magazzino cambiato su due telefoni: scegli quale tenere.');return}
  conflictPromptSha=sha;setSyncStatus('Magazzino cambiato su due telefoni: scegli quale tenere.');
  confirmModal('Magazzino cambiato su due telefoni',`Questo telefono: ${L.totals(state).pieces} pezzi. Altro telefono: ${L.totals(remote).pieces} pezzi. Quale vuoi tenere?`,async()=>{
   conflictPromptSha='';const m=syncClient.meta();syncClient.setMeta({...m,sha,pending:true,conflict:false});await syncPush(true);
@@ -54,16 +61,23 @@ async function pullOnce(show){
  const m=syncClient.meta();
  if(r.status==='empty')return'push';
  if(r.status!=='ok')return null;
+ const sameContent=sameWarehouse(state,r.state);
  if(m.pending){
-  if(sameWarehouse(state,r.state)){
+  if(sameContent){
    syncClient.setMeta({...syncClient.meta(),sha:r.sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
    setSyncStatus('');return null;
   }
   if(r.sha===m.sha)return'push';
   showSyncConflict(r.state,r.sha);return null;
  }
- if(r.sha!==m.sha)applyRemoteState(r.state,r.sha);
- else{syncClient.setMeta({...syncClient.meta(),authError:false});setSyncStatus('');if(show&&before.sha)toast('Magazzino già aggiornato.');}
+ // Non fidarti solo dello SHA: una vecchia versione poteva averlo salvato senza applicare i dati.
+ // Se il contenuto differisce e non ci sono modifiche locali in attesa, applica il remoto anche con SHA uguale.
+ if(!sameContent)applyRemoteState(r.state,r.sha);
+ else{
+  const cur=syncClient.meta();
+  if(cur.sha!==r.sha||cur.conflict||cur.authError)syncClient.setMeta({...cur,sha:r.sha,pending:false,conflict:false,authError:false,lastSync:new Date().toISOString()});
+  setSyncStatus('');if(show&&before.sha)toast('Magazzino già aggiornato.');
+ }
  return null;
 }
 async function pushLoop(){
