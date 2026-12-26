@@ -7,24 +7,27 @@ const moneyInput=c=>c===null||c===undefined?'':(c/100).toFixed(2).replace('.',',
 let mode=localStorage.getItem('magazzino-carmela-mode')||'condiviso';
 const key=()=>mode==='prova'?'magazzino-carmela-prova-v1':'magazzino-carmela-condiviso-v1';
 const histKey=()=>key()+'-annulla';
-let loadWarning='',state=load(),view={name:'home'},selection=(()=>{try{return JSON.parse(localStorage.getItem('magazzino-carmela-bozza'))||{}}catch(e){return{}}})(),search='',busy=false,stream=null,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false;
+let loadWarning='',state=load(),view={name:'home'},selection=(()=>{try{return JSON.parse(localStorage.getItem('magazzino-carmela-bozza'))||{}}catch(e){return{}}})(),search='',busy=false,stream=null,installPrompt=null,lastResult='',syncTimer=null,syncBusy=false,syncPushBusy=false;
 const syncClient=window.CARMELA_SYNC?CARMELA_SYNC.createClient({fetch:window.fetch.bind(window),storage:localStorage,validate:L.validateState}):null;
-(function readSyncLink(){try{const m=location.hash.match(/sync=([A-Za-z0-9_-]+)/);if(m&&syncClient){const cfg=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))));if(cfg.owner&&cfg.repo&&cfg.token)syncClient.configure(cfg);history.replaceState(null,'',location.pathname+location.search)}}catch(e){}})();
+// Il codice privato non viaggia mai in un link: Domenico lo incolla una volta su ogni telefono.
 async function syncPull(show){
  if(!syncClient||!syncClient.config()||mode==='prova'||syncBusy)return;syncBusy=true;
  try{const r=await syncClient.pull();const m=syncClient.meta();
   if(r.status==='ok'){
    if(m.pending&&r.sha!==m.sha){confirmModal('Magazzino cambiato su due telefoni','Ci sono cambiamenti su entrambi i telefoni. Vuoi tenere quelli di questo telefono oppure prendere quelli dell’altro?',async()=>{syncClient.setMeta({...m,sha:r.sha,pending:true});await syncPush(true)},'Tieni quelli di questo telefono');const no=$('#modal-no');if(no){no.textContent='Prendi quelli dell’altro telefono';no.onclick=()=>{$('#modal-root').innerHTML='';localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima di prendere il magazzino dell’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();toast('Magazzino aggiornato.')}}return}
+   if(m.pending&&r.sha===m.sha){syncBusy=false;await syncPush(true);return}
    if(r.sha!==m.sha){localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));pushHistory('Prima dell’aggiornamento dall’altro telefono');state=r.state;localStorage.setItem(key(),JSON.stringify(state));syncClient.setMeta({sha:r.sha,pending:false,lastSync:new Date().toISOString()});render();if(show)toast('Magazzino aggiornato.')}
   }else if(r.status==='empty'){await syncPush(true)}
- }catch(e){if(show)toast(e.message||'Collegamento non riuscito. I dati restano sul telefono.')}
+ }catch(e){if(e&&e.auth)syncClient.markAuthError();if(show||(e&&e.auth))toast(e.message||'Collegamento non riuscito. I dati restano sul telefono.')}
  finally{syncBusy=false}
 }
 async function syncPush(force){
- if(!syncClient||!syncClient.config()||mode==='prova')return;
+ if(!syncClient||!syncClient.config()||mode==='prova'||syncPushBusy)return;
  if(!navigator.onLine){syncClient.markPending();return}
- try{const r=await syncClient.push(state);if(r.status==='conflict')await syncPull(true)}
- catch(e){syncClient.markPending()}
+ syncPushBusy=true;
+ try{const r=await syncClient.push(state);if(r.status==='conflict'){syncPushBusy=false;await syncPull(true);return}}
+ catch(e){if(e&&e.auth){syncClient.markAuthError();toast(e.message)}else syncClient.markPending()}
+ finally{syncPushBusy=false}
 }
 function queueSync(){if(mode==='prova'||!syncClient)return;syncClient.markPending();if(!syncClient.config())return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncPush(),700)}
 function fresh(){return L.clone(D.INITIAL)}
@@ -164,7 +167,7 @@ function renderStock(){
  <div class="account"><span>Speso per nuovi carichi</span><strong>${euro(state.spesoNuoviCarichi)}</strong></div>
  </div></section>
  <section class="card"><h3>Copia di sicurezza</h3><p class="small">Salva una copia o riprendi una copia salvata prima.</p><div class="actions"><button class="secondary" id="save-copy">Salva una copia</button><button class="secondary" id="restore-copy">Riprendi una copia</button>${canUndo()?'<button class="secondary" id="undo">Annulla ultima operazione</button>':''}</div></section>
- <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button><button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
+ <section class="card"><h3>Telefoni collegati</h3><p class="small">${syncClient&&syncClient.config()?(syncClient.meta().authError?'Il collegamento è scaduto o non è più autorizzato. I dati restano su questo telefono: Domenico deve rinnovarlo.':syncClient.meta().pending?'Questo telefono è collegato. Ci sono cambiamenti da mandare: appena c’è internet partono da soli.':'Questo telefono è collegato al magazzino condiviso di Domenico e Carmela.'):'Per ora i dati restano solo su questo telefono. Il collegamento con l’altro telefono non è ancora attivo.'}</p><div class="actions"><button class="secondary" id="sync-config">${syncClient&&syncClient.config()?'Cambia collegamento':'Collega questo telefono'}</button><button class="secondary" id="mode-toggle">${mode==='prova'?'Torna al magazzino vero':'Usa modalità prova'}</button>${localStorage.getItem(key()+'-prima-ripristino')?'<button class="secondary" id="restore-preventive">Riprendi la copia di sicurezza</button>':''}</div></section>
  <section class="card"><h3>Ricomincia</h3><p class="small">Torna alle quantità iniziali: 45 pezzi. Vendite e carichi registrati saranno cancellati.</p><button class="danger-btn" id="reset">Ricomincia dalle quantità iniziali</button></section>`;
  bindCommon();bindSearch();
  $('#save-copy').onclick=saveCopy;$('#restore-copy').onclick=()=>$('#backup-file').click();
@@ -176,9 +179,21 @@ function renderStock(){
   $('#promo-save').onclick=()=>{const r=L.updatePromo(state,$('#promo-pieces').value,$('#promo-price').value);if(!r.ok){$('#promo-error').textContent=r.error;return}root.innerHTML='';commit(r.state,'Modifica Promo',`Promo aggiornata: ${r.state.promoPieces} prodotti a ${euro(r.state.promoPrice)}.`);view={name:'home'};render()};
  };
  $('#sync-config').onclick=()=>{
-  const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal"><h3>Collega questo telefono</h3><p>Serve il codice privato preparato da Domenico. Va inserito una volta sola.</p><label class="field">Codice di collegamento</label><input class="field" id="sync-code" autocomplete="off"><div id="sync-error" class="error"></div><div class="actions"><button class="primary" id="sync-save">Collega</button><button class="secondary" id="modal-no">Annulla</button></div></div></div>`;
+  const root=$('#modal-root');root.innerHTML=`<div class="modal-back"><div class="modal"><h3>Collega questo telefono</h3><p>Questo passaggio lo fa Domenico una volta sola su questo telefono. Incolla qui il codice privato: non mandarlo in chat e non metterlo in un link.</p><label class="field">Codice privato di collegamento</label><input class="field" id="sync-code" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"><div id="sync-error" class="error"></div><div class="actions"><button class="primary" id="sync-save">Prova e collega</button><button class="secondary" id="modal-no">Annulla</button></div></div></div>`;
   $('#modal-no').onclick=()=>root.innerHTML='';
-  $('#sync-save').onclick=async()=>{try{const raw=$('#sync-code').value.trim();const cfg=JSON.parse(decodeURIComponent(escape(atob(raw.replace(/-/g,'+').replace(/_/g,'/')))));if(!cfg.owner||!cfg.repo||!cfg.token)throw new Error('Codice non giusto.');const apply=async()=>{syncClient.configure(cfg);root.innerHTML='';await syncPull(true);render()};if(syncClient.config())confirmModal('Cambiare collegamento?','Questo telefono userà il nuovo codice. I dati di adesso non saranno cancellati senza chiedertelo.',apply,'Sì, cambia collegamento');else await apply()}catch(e){$('#sync-error').textContent=e.message||'Codice non giusto.'}};
+  $('#sync-save').onclick=async()=>{
+   const input=$('#sync-code'),err=$('#sync-error'),btn=$('#sync-save');
+   const parsed=window.CARMELA_SYNC.parseConnectionCode(input.value);input.value='';
+   if(!parsed.ok){err.textContent=parsed.error;return}
+   btn.disabled=true;btn.textContent='Sto provando il collegamento…';err.textContent='';
+   try{
+    const test=await syncClient.pull(parsed.config);
+    if(test.status!=='ok'&&test.status!=='empty')throw new Error('Collegamento non riuscito.');
+    const apply=async()=>{syncClient.configure(parsed.config);root.innerHTML='';await syncPull(true);render();toast('Telefono collegato. Da ora si aggiorna da solo.')};
+    if(syncClient.config())confirmModal('Cambiare collegamento?','Questo telefono userà il nuovo codice. I dati di adesso non saranno cancellati senza chiedertelo.',apply,'Sì, cambia collegamento');
+    else await apply();
+   }catch(e){err.textContent=e.message||'Codice non giusto.';btn.disabled=false;btn.textContent='Prova e collega'}
+  };
  };
  $('#reset').onclick=()=>confirmModal('Ricominciare da capo?','Le vendite e i carichi registrati saranno cancellati e tornerai a 45 pezzi.',()=>confirmModal('Sei sicura?','Questa è l’ultima conferma. Prima salvo una copia di sicurezza sul telefono.',()=>{
    localStorage.setItem(key()+'-prima-ripristino',JSON.stringify({savedAt:new Date().toISOString(),state}));
