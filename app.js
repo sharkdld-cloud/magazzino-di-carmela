@@ -93,7 +93,7 @@ function renderSingle(){
  <div id="form-error" class="error"></div><div id="form-warning"></div>
  <div class="actions"><button class="primary ${isLoad?'green-btn':''}" id="confirm-single">${isLoad?`Aggiungi ${qty} al magazzino`:`Segna ${qty} vendut${qty===1?'o':'i'}`}</button><button class="secondary" data-go="${view.action}">Indietro</button></div></section>`;
  bindCommon();
- const setQty=n=>{const pe=$('#sale-price');if(pe&&!isLoad){const m=L.parseMoney(pe.value);if(m.ok)view.manualTotal=m.cents}view.qty=Math.max(1,Math.min(max,n));render()};
+ const setQty=n=>{view.qty=Math.max(1,Math.min(max,n));render()};const pe=$('#sale-price');if(pe&&!isLoad)pe.oninput=()=>{const m=L.parseMoney(pe.value);view.manualTotal=m.ok?m.cents:undefined};
  $('#q-dec').onclick=()=>setQty(qty-1);$('#q-inc').onclick=()=>setQty(qty+1);
  $('#confirm-single').onclick=()=>{
   if(busy)return;busy=true;
