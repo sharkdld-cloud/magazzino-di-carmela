@@ -157,7 +157,7 @@ function render(){
 function renderHome(){
  const t=L.totals(state);
  const homeNotice=loadWarning?`<div class="warning home-notice"><span>${esc(loadWarning)}</span></div>`:lastResult?`<div class="success home-notice"><span>${esc(lastResult)}</span>${canUndo()?'<button class="secondary" id="undo">Annulla</button>':''}</div>`:installPrompt?'<button class="install home-notice" id="install">Installa app sul telefono</button>':'';
- app.innerHTML=`<div class="home-screen"><section class="hero">${mode==='prova'?'<p class="mode-badge">Modalità prova</p>':''}<h1 class="home-title"><span class="title-kicker">Magazzino</span><span class="title-name">di Carmela</span><span class="title-ornament" aria-hidden="true"><i></i></span></h1><p>${t.pieces} pezzi in magazzino</p><p class="small sync-slot" id="sync-status" aria-live="polite">${esc(syncStatusText)}</p></section>
+ app.innerHTML=`<div class="home-screen"><section class="hero">${mode==='prova'?'<p class="mode-badge">Modalità prova</p>':''}<h1 class="home-title" aria-label="Magazzino Carmela"><span class="title-kicker">Magazzino</span><span class="title-ornament" aria-hidden="true"><i></i></span><span class="title-name">Carmela</span></h1><p>${t.pieces} pezzi in magazzino</p><p class="small sync-slot" id="sync-status" aria-live="polite">${esc(syncStatusText)}</p></section>
  <nav class="home-actions">
  <button class="home-btn green" data-go="carica"><span class="ico">+</span><span><strong>Carica</strong><small>È arrivato qualcosa</small></span></button>
  <button class="home-btn rose" data-go="venduto"><span class="ico">€</span><span><strong>Venduto</strong><small>Segna una vendita</small></span></button>
